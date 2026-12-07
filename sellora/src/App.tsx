@@ -18,6 +18,12 @@ function App() {
     setSession(newSession);
     try {
       localStorage.setItem("sellora_session", JSON.stringify(newSession));
+      const rawProfiles = localStorage.getItem("sellora_profiles");
+      const existing: WorkspaceSession[] = rawProfiles ? JSON.parse(rawProfiles) : [];
+      const keyOf = (s: WorkspaceSession) =>
+        `${s.mode}:${(s.businessName || "").trim().toLowerCase()}:${(s.email || "").trim().toLowerCase()}`;
+      const filtered = existing.filter((p) => keyOf(p) !== keyOf(newSession));
+      localStorage.setItem("sellora_profiles", JSON.stringify([newSession, ...filtered]));
     } catch (e) {
       console.error("Failed to save session:", e);
     }

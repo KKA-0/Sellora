@@ -128,6 +128,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
   const [editSellerPrice, setEditSellerPrice] = useState<number>(0);
   const [editListingPrice, setEditListingPrice] = useState<number>(0);
 
+  // Post-import price-set modal (Meesho XLSX import)
+  const [isPriceSetOpen, setIsPriceSetOpen] = useState(false);
+  const [importedSkus, setImportedSkus] = useState<string[]>([]);
+  const [bulkCost, setBulkCost] = useState<string>("");
+  const [bulkListing, setBulkListing] = useState<string>("");
+
   // Manual Add Modal state
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [newItem, setNewItem] = useState({
@@ -190,11 +196,84 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
     setColumnMapping(mapping);
   };
 
+  // ---- Meesho XLSX fast-import (no column-mapping step needed) ----
+  const handleMeeshoXlsxImport = async (file: File) => {
+    setUploadError("");
+    const formData = new FormData();
+    formData.append("file", file);
+
+    try {
+      const res = await fetch("http://127.0.0.1:8000/api/inventory/meesho-import", {
+        method: "POST",
+        body: formData,
+      });
+      const json = await res.json();
+      if (!res.ok) {
+        setUploadError(json.detail || "API error while importing Meesho file.");
+        return;
+      }
+
+      const imported: InventoryItem[] = (json.items as any[]).map((it) => ({
+        id:           it.id,
+        sku:          it.sku,
+        title:        it.title,
+        channel:      "Meesho",
+        stock:        it.stock,
+        listingPrice: 0,
+        sellerPrice:  0,
+        updatedAt:    new Date().toISOString(),
+      }));
+
+      setItems((prev) => {
+        const map = new Map<string, InventoryItem>();
+        prev.forEach((item) => map.set(item.sku.toLowerCase(), item));
+        imported.forEach((item) => map.set(item.sku.toLowerCase(), item));
+        return Array.from(map.values());
+      });
+
+      // Open price-set modal so Capital Invested / Retail Valuation are populated
+      setImportedSkus(imported.map((it) => it.sku.toLowerCase()));
+      setBulkCost("");
+      setBulkListing("");
+      setIsPriceSetOpen(true);
+    } catch (err: any) {
+      setUploadError(
+        "Could not reach API server (http://127.0.0.1:8000). Make sure the backend is running."
+      );
+    }
+  };
+
+  const applyBulkPrices = () => {
+    const cost    = Math.max(0, parseFloat(bulkCost)    || 0);
+    const listing = Math.max(0, parseFloat(bulkListing) || 0);
+    setItems((prev) =>
+      prev.map((item) =>
+        importedSkus.includes(item.sku.toLowerCase())
+          ? {
+              ...item,
+              sellerPrice:  cost    > 0 ? cost    : item.sellerPrice,
+              listingPrice: listing > 0 ? listing : item.listingPrice,
+              updatedAt: new Date().toISOString(),
+            }
+          : item
+      )
+    );
+    setIsPriceSetOpen(false);
+    setUploadError(`✅ Imported ${importedSkus.length} Meesho SKUs — prices updated.`);
+  };
+
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
     setUploadError("");
+
+    // Route Meesho-style XLSX directly to the dedicated API endpoint
+    if (file.name.endsWith(".xlsx")) {
+      handleMeeshoXlsxImport(file);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+      return;
+    }
 
     Papa.parse(file, {
       header: true,
@@ -407,6 +486,22 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
         accept=".csv,.tsv,.txt,.xlsx"
         className="hidden"
       />
+
+      {/* ===== Import status banner (shown after XLSX fast-import) ===== */}
+      {uploadError && !isUploadOpen && (
+        <div
+          className={`flex items-center justify-between px-3 py-2 rounded border text-xs font-medium ${
+            uploadError.startsWith("✅")
+              ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+              : "bg-rose-50 border-rose-200 text-rose-700"
+          }`}
+        >
+          <span>{uploadError}</span>
+          <button onClick={() => setUploadError("")} className="ml-2 opacity-60 hover:opacity-100">
+            <X className="w-3 h-3" />
+          </button>
+        </div>
+      )}
 
       {/* ================= COMPACT STAT RIBBON ================= */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-zinc-50 border border-zinc-200/90 rounded-lg p-2.5 font-mono text-xs">
@@ -718,7 +813,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
             </div>
 
             {uploadError && (
-              <div className="p-2 bg-rose-50 border border-rose-200 text-rose-700 rounded text-xs">
+              <div className={`p-2 border rounded text-xs ${uploadError.startsWith("✅") ? "bg-emerald-50 border-emerald-200 text-emerald-700" : "bg-rose-50 border-rose-200 text-rose-700"}`}>
                 {uploadError}
               </div>
             )}
@@ -965,6 +1060,120 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL: Set Prices After Meesho Import ================= */}
+      {isPriceSetOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border border-zinc-200/90 rounded-xl max-w-sm w-full p-5 shadow-2xl space-y-4">
+            {/* Header */}
+            <div className="flex items-center justify-between pb-2 border-b border-zinc-100">
+              <div>
+                <h3 className="font-semibold text-xs text-zinc-900 uppercase tracking-wider font-mono">
+                  Set Prices — {importedSkus.length} Meesho SKUs
+                </h3>
+                <p className="text-[11px] text-zinc-500 mt-0.5">
+                  Applies to all freshly imported items. Leave blank to fill in later per-row.
+                </p>
+              </div>
+              <button
+                onClick={() => {
+                  setIsPriceSetOpen(false);
+                  setUploadError(`✅ Imported ${importedSkus.length} Meesho SKUs — set prices anytime via the ✏️ edit button.`);
+                }}
+                className="text-zinc-400 hover:text-zinc-700 p-1 rounded"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <div className="space-y-3 text-xs">
+              {/* Cost Price */}
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-zinc-700">
+                  Cost Price / COGS <span className="text-zinc-400 font-normal">(₹ per unit)</span>
+                </label>
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 font-mono text-xs">₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="e.g. 250"
+                    value={bulkCost}
+                    onChange={(e) => setBulkCost(e.target.value)}
+                    className="w-full pl-6 pr-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded font-mono text-xs text-zinc-900 focus:outline-none focus:border-zinc-900 focus:bg-white transition"
+                  />
+                </div>
+                {bulkCost && (
+                  <p className="text-[10px] text-zinc-400">
+                    Capital Invested will be ~₹{(parseFloat(bulkCost) * importedSkus.reduce((acc, sku) => {
+                      const item = items.find(i => i.sku.toLowerCase() === sku);
+                      return acc + (item?.stock ?? 0);
+                    }, 0)).toLocaleString("en-IN")}
+                  </p>
+                )}
+              </div>
+
+              {/* Listing Price */}
+              <div className="space-y-1">
+                <label className="text-[11px] font-medium text-zinc-700">
+                  Listing / Selling Price <span className="text-zinc-400 font-normal">(₹ per unit)</span>
+                </label>
+                <div className="relative">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-zinc-400 font-mono text-xs">₹</span>
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="e.g. 499"
+                    value={bulkListing}
+                    onChange={(e) => setBulkListing(e.target.value)}
+                    className="w-full pl-6 pr-3 py-1.5 bg-zinc-50 border border-zinc-200 rounded font-mono text-xs text-zinc-900 focus:outline-none focus:border-zinc-900 focus:bg-white transition"
+                  />
+                </div>
+                {bulkListing && (
+                  <p className="text-[10px] text-zinc-400">
+                    Retail Valuation will be ~₹{(parseFloat(bulkListing) * importedSkus.reduce((acc, sku) => {
+                      const item = items.find(i => i.sku.toLowerCase() === sku);
+                      return acc + (item?.stock ?? 0);
+                    }, 0)).toLocaleString("en-IN")}
+                  </p>
+                )}
+              </div>
+
+              {/* Margin preview */}
+              {bulkCost && bulkListing && parseFloat(bulkListing) > 0 && (
+                <div className="bg-zinc-50 border border-zinc-200 rounded px-3 py-2 font-mono text-[11px] text-zinc-600">
+                  Gross margin per unit: ₹{(parseFloat(bulkListing) - parseFloat(bulkCost)).toFixed(0)}
+                  {" "}
+                  <span className={parseFloat(bulkListing) > parseFloat(bulkCost) ? "text-emerald-600" : "text-rose-600"}>
+                    ({Math.round(((parseFloat(bulkListing) - parseFloat(bulkCost)) / parseFloat(bulkListing)) * 100)}%)
+                  </span>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-zinc-100">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsPriceSetOpen(false);
+                  setUploadError(`✅ Imported ${importedSkus.length} Meesho SKUs — set prices anytime via the ✏️ edit button.`);
+                }}
+                className="px-3 py-1 text-xs font-medium text-zinc-600 hover:text-zinc-900 rounded"
+              >
+                Skip for now
+              </button>
+              <button
+                type="button"
+                onClick={applyBulkPrices}
+                disabled={!bulkCost && !bulkListing}
+                className="px-3.5 py-1 text-xs font-medium text-white bg-zinc-900 hover:bg-zinc-800 rounded transition disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Apply to {importedSkus.length} SKUs
+              </button>
+            </div>
           </div>
         </div>
       )}

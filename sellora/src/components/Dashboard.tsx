@@ -1,6 +1,5 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import {
-  LogOut,
   UploadCloud,
   FileSpreadsheet,
   Package,
@@ -17,11 +16,22 @@ import {
   Search,
   Command,
   Database,
-  CheckCircle2
+  CheckCircle2,
+  RefreshCw,
+  X,
+  Settings,
+  ArrowLeft,
+  Loader2,
+  ChevronDown,
+  Check,
+  Plus,
 } from "lucide-react";
 import { WorkspaceSession } from "../types";
 import { InventoryView } from "./InventoryView";
 import { OrdersView } from "./OrdersView";
+import { GstView } from "./GstView";
+import { SettingsView } from "./SettingsView";
+import { SettlementsView } from "./SettlementsView";
 
 interface DashboardProps {
   session: WorkspaceSession;
@@ -29,8 +39,19 @@ interface DashboardProps {
 }
 
 type DatePreset = "today" | "7d" | "this_month" | "last_month" | "custom";
+type MeeshoSyncSection = "orders" | "payments" | "returns" | "inventory";
+
+const API_BASE = "http://127.0.0.1:8000";
+
+const MEESHO_SYNC_OPTIONS: { id: MeeshoSyncSection; label: string; description: string }[] = [
+  { id: "orders", label: "Orders", description: "Order list, status & dispatch details" },
+  { id: "payments", label: "Payments", description: "Settlements, payouts & deductions" },
+  { id: "returns", label: "Returns", description: "RTO & customer return tracking" },
+  { id: "inventory", label: "Inventory", description: "Catalog SKUs & system stock counts" },
+];
 
 export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) => {
+  const [currentSession, setCurrentSession] = useState<WorkspaceSession>(session);
   const [selectedChannel, setSelectedChannel] = useState<string>("All Channels");
   const [activeNav, setActiveNav] = useState<string>("overview");
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(() => {
@@ -46,6 +67,294 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
   const [startDate, setStartDate] = useState<string>("2026-11-01");
   const [endDate, setEndDate] = useState<string>("2026-11-19");
   const [showCustomRange, setShowCustomRange] = useState<boolean>(false);
+
+  // Sync Reminder Banner State
+  const [showSyncReminder, setShowSyncReminder] = useState<boolean>(true);
+  const [isSyncModalOpen, setIsSyncModalOpen] = useState<boolean>(false);
+  const [syncStep, setSyncStep] = useState<"channel" | "meesho_options" | "meesho_login">("channel");
+  const [selectedMeeshoSections, setSelectedMeeshoSections] = useState<MeeshoSyncSection[]>([
+    "orders",
+    "payments",
+    "returns",
+    "inventory",
+  ]);
+  const [isSyncing, setIsSyncing] = useState<boolean>(false);
+  const [isAwaitingLogin, setIsAwaitingLogin] = useState<boolean>(false);
+  const [activeSyncJobId, setActiveSyncJobId] = useState<string | null>(null);
+  const [meeshoUsername, setMeeshoUsername] = useState<string>("");
+  const [meeshoPassword, setMeeshoPassword] = useState<string>("");
+  const [saveMeeshoCreds, setSaveMeeshoCreds] = useState<boolean>(true);
+  const [savedCredsUsername, setSavedCredsUsername] = useState<string | null>(null);
+  const [isSubmittingCreds, setIsSubmittingCreds] = useState<boolean>(false);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+  const [settlementsRefreshToken, setSettlementsRefreshToken] = useState<number>(0);
+  const [isProfileMenuOpen, setIsProfileMenuOpen] = useState<boolean>(false);
+  const [profiles, setProfiles] = useState<WorkspaceSession[]>(() => {
+    try {
+      const raw = localStorage.getItem("sellora_profiles");
+      const parsed: WorkspaceSession[] = raw ? JSON.parse(raw) : [];
+      if (parsed.length > 0) return parsed;
+    } catch {
+      // ignore
+    }
+    return [session];
+  });
+  const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const pollTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target as Node)) {
+        setIsProfileMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      if (pollTimerRef.current !== null) {
+        window.clearInterval(pollTimerRef.current);
+      }
+    };
+  }, []);
+
+  const profileKey = (s: WorkspaceSession) =>
+    `${s.mode}:${(s.businessName || "").trim().toLowerCase()}:${(s.email || "").trim().toLowerCase()}`;
+
+  const handleSelectProfile = (profile: WorkspaceSession) => {
+    setCurrentSession(profile);
+    setIsProfileMenuOpen(false);
+    try {
+      localStorage.setItem("sellora_session", JSON.stringify(profile));
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSyncData = () => {
+    setSyncStep(isAwaitingLogin ? "meesho_login" : "channel");
+    setSyncError(null);
+    setIsSyncModalOpen(true);
+  };
+
+  const toggleMeeshoSection = (section: MeeshoSyncSection) => {
+    setSelectedMeeshoSections((prev) =>
+      prev.includes(section) ? prev.filter((item) => item !== section) : [...prev, section]
+    );
+  };
+
+  const fetchSavedMeeshoCreds = async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/sync/meesho/credentials`);
+      if (!res.ok) return;
+      const data = await res.json();
+      setSavedCredsUsername(data.has_credentials ? data.username || "Saved" : null);
+      if (data.has_credentials && data.username && !meeshoUsername) {
+        setMeeshoUsername(data.username);
+      }
+    } catch {
+      // Ignore if API is offline
+    }
+  };
+
+  const handleClearSavedMeeshoCreds = async () => {
+    try {
+      await fetch(`${API_BASE}/api/sync/meesho/credentials`, { method: "DELETE" });
+      setSavedCredsUsername(null);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSelectSyncChannel = (channel: "Meesho" | "Flipkart" | "Amazon") => {
+    if (channel === "Meesho") {
+      setSyncError(null);
+      setSyncStep("meesho_options");
+      fetchSavedMeeshoCreds();
+      return;
+    }
+    // TODO: Implement sync data logic later for Flipkart & Amazon
+    setIsSyncModalOpen(false);
+    setSyncNotice(`${channel} sync logic will be implemented later.`);
+  };
+
+  const pollSyncJob = (jobId: string, sections: MeeshoSyncSection[]) => {
+    if (pollTimerRef.current !== null) {
+      window.clearInterval(pollTimerRef.current);
+    }
+
+    pollTimerRef.current = window.setInterval(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/sync/status/${jobId}`);
+        if (!res.ok) return;
+        const job = await res.json();
+
+        if (job.status === "awaiting_login") {
+          setIsAwaitingLogin(true);
+          setSyncNotice(job.current_step || "Meesho login required in browser window.");
+          setSyncStep("meesho_login");
+          setIsSyncModalOpen(true);
+          return;
+        }
+
+        if (job.status === "running" || job.status === "queued") {
+          setIsAwaitingLogin(false);
+          setSyncNotice(job.current_step || "Syncing Meesho in headed browser...");
+          return;
+        }
+
+        if (pollTimerRef.current !== null) {
+          window.clearInterval(pollTimerRef.current);
+          pollTimerRef.current = null;
+        }
+        setIsSyncing(false);
+        setIsAwaitingLogin(false);
+        setActiveSyncJobId(null);
+
+        if (job.status === "completed") {
+          if (sections.length === 0) {
+            setSyncNotice("✅ Meesho login verified & session saved.");
+            setIsSyncModalOpen(false);
+            return;
+          }
+          const payRes = job.results?.payments;
+          if (payRes && Array.isArray(payRes.newly_captured_dates)) {
+            const captured = payRes.newly_captured_dates.length;
+            const skipped = Array.isArray(payRes.skipped_dates) ? payRes.skipped_dates.length : 0;
+            setSyncNotice(
+              `✅ Meesho synced (${sections.join(", ")}) — Payments: ${captured} new, ${skipped} cached`
+            );
+            setSettlementsRefreshToken((t) => t + 1);
+          } else {
+            setSyncNotice(`✅ Meesho synced (${sections.join(", ")})`);
+          }
+        } else {
+          setSyncNotice(`⚠️ Meesho sync failed: ${job.error || "Unknown error"}`);
+        }
+      } catch {
+        // Keep polling transiently if backend is busy
+      }
+    }, 1500);
+  };
+
+  const handleStartMeeshoSync = async () => {
+    if (selectedMeeshoSections.length === 0 || isSyncing) return;
+
+    setSyncError(null);
+    setIsSyncing(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/sync/meesho`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sections: selectedMeeshoSections }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setIsSyncing(false);
+        setSyncError(data.detail || "Failed to start Meesho sync.");
+        return;
+      }
+
+      setIsSyncModalOpen(false);
+      setSyncNotice(data.current_step || "Launching Meesho headed browser...");
+      if (data.job_id) {
+        setActiveSyncJobId(data.job_id);
+        pollSyncJob(data.job_id, selectedMeeshoSections);
+      } else {
+        setIsSyncing(false);
+      }
+    } catch {
+      setIsSyncing(false);
+      setSyncError("Could not reach API server (http://127.0.0.1:8000). Make sure the backend is running.");
+    }
+  };
+
+  const handleMeeshoLoginOnly = async () => {
+    if (isSyncing) return;
+    setSyncError(null);
+    setIsSyncing(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/sync/meesho/login`, { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setIsSyncing(false);
+        setSyncError(data.detail || "Failed to open Meesho login browser.");
+        return;
+      }
+      setSyncNotice(data.current_step || "Checking Meesho login status...");
+      if (data.job_id) {
+        setActiveSyncJobId(data.job_id);
+        pollSyncJob(data.job_id, []);
+      } else {
+        setIsSyncing(false);
+      }
+    } catch {
+      setIsSyncing(false);
+      setSyncError("Could not reach API server (http://127.0.0.1:8000). Make sure the backend is running.");
+    }
+  };
+
+  const handleConfirmMeeshoLogin = async () => {
+    if (!activeSyncJobId) return;
+    setSyncError(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/sync/meesho/confirm-login/${activeSyncJobId}`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setSyncError(data.detail || "Could not confirm login.");
+      }
+    } catch {
+      setSyncError("Could not reach API server to confirm login.");
+    }
+  };
+
+  const handleSubmitMeeshoCredentials = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeSyncJobId || !meeshoUsername.trim() || !meeshoPassword) return;
+    setSyncError(null);
+    setIsSubmittingCreds(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/sync/meesho/submit-login/${activeSyncJobId}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          username: meeshoUsername.trim(),
+          password: meeshoPassword,
+          save_credentials: saveMeeshoCreds,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setSyncError(data.detail || "Failed to submit credentials.");
+        return;
+      }
+      if (saveMeeshoCreds) {
+        setSavedCredsUsername(meeshoUsername.trim());
+      }
+      setMeeshoPassword("");
+    } catch {
+      setSyncError("Could not reach API server to submit credentials.");
+    } finally {
+      setIsSubmittingCreds(false);
+    }
+  };
+
+  const handleCancelMeeshoSync = async () => {
+    if (!activeSyncJobId) {
+      setIsSyncModalOpen(false);
+      return;
+    }
+    try {
+      await fetch(`${API_BASE}/api/sync/meesho/cancel/${activeSyncJobId}`, { method: "POST" });
+    } catch {
+      // Ignore network errors on cancel
+    }
+    setIsAwaitingLogin(false);
+    setIsSyncModalOpen(false);
+  };
 
   const toggleSidebar = () => {
     setIsSidebarCollapsed((prev) => {
@@ -131,7 +440,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
     };
   }, [selectedChannel, datePreset]);
 
-  const isOffline = session.mode === "offline";
+  const isOffline = currentSession.mode === "offline";
 
   return (
     <div className="h-screen w-screen flex flex-col bg-white text-zinc-900 select-none overflow-hidden font-sans">
@@ -160,22 +469,89 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
 
           <div className="h-3.5 w-px bg-zinc-200" />
 
-          {/* Workspace Pill Dropdown */}
-          <div className="flex items-center space-x-1.5 text-xs">
-            <div className="w-4 h-4 rounded bg-zinc-900 text-white flex items-center justify-center font-bold text-[9px]">
-              S
-            </div>
-            <span className="font-semibold text-zinc-800 text-[12px] truncate max-w-[140px]">
-              {session.businessName}
-            </span>
-            {isOffline ? (
-              <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                Local SQLite
+          {/* Workspace Profile Dropdown */}
+          <div className="relative" ref={profileMenuRef}>
+            <button
+              type="button"
+              onClick={() => setIsProfileMenuOpen((prev) => !prev)}
+              className="flex items-center space-x-1.5 text-xs px-1.5 py-1 rounded-md hover:bg-zinc-200/60 transition cursor-pointer"
+              title="Switch Store Profile"
+            >
+              <div className="w-4 h-4 rounded bg-zinc-900 text-white flex items-center justify-center font-bold text-[9px] shrink-0">
+                {(currentSession.businessName || "S").charAt(0).toUpperCase()}
+              </div>
+              <span className="font-semibold text-zinc-800 text-[12px] truncate max-w-[140px]">
+                {currentSession.businessName}
               </span>
-            ) : (
-              <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
-                Cloud Synced
-              </span>
+              {isOffline ? (
+                <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  Local SQLite
+                </span>
+              ) : (
+                <span className="px-1.5 py-0.2 rounded text-[10px] font-medium bg-blue-50 text-blue-700 border border-blue-200">
+                  Cloud Synced
+                </span>
+              )}
+              <ChevronDown
+                className={`w-3.5 h-3.5 text-zinc-400 transition-transform ${
+                  isProfileMenuOpen ? "rotate-180" : ""
+                }`}
+              />
+            </button>
+
+            {isProfileMenuOpen && (
+              <div className="absolute left-0 top-full mt-1.5 w-60 bg-white border border-zinc-200 rounded-lg shadow-lg z-50 overflow-hidden">
+                <div className="px-3 py-1.5 border-b border-zinc-100 bg-zinc-50 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                  Switch Profile
+                </div>
+                <div className="max-h-52 overflow-y-auto py-1">
+                  {profiles.map((profile) => {
+                    const isActiveProfile = profileKey(profile) === profileKey(currentSession);
+                    return (
+                      <button
+                        key={profileKey(profile)}
+                        type="button"
+                        onClick={() => handleSelectProfile(profile)}
+                        className={`w-full px-3 py-2 text-left flex items-center justify-between gap-2 text-xs transition cursor-pointer ${
+                          isActiveProfile
+                            ? "bg-zinc-100/80 text-zinc-900 font-semibold"
+                            : "text-zinc-700 hover:bg-zinc-50"
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <div className="w-5 h-5 rounded bg-zinc-900 text-white flex items-center justify-center font-bold text-[10px] shrink-0">
+                            {(profile.businessName || "S").charAt(0).toUpperCase()}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate">{profile.businessName}</div>
+                            <div className="text-[10px] text-zinc-400 font-mono truncate">
+                              {profile.mode === "offline"
+                                ? `Local • ${profile.state || "Delhi"}`
+                                : profile.email || "Cloud Synced"}
+                            </div>
+                          </div>
+                        </div>
+                        {isActiveProfile && (
+                          <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="border-t border-zinc-100 p-1.5 bg-zinc-50/70 space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsProfileMenuOpen(false);
+                      onExitSession();
+                    }}
+                    className="w-full flex items-center gap-2 px-2.5 py-1.5 rounded-md text-xs font-medium text-zinc-700 hover:bg-zinc-200/60 hover:text-zinc-900 transition cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5 text-zinc-500" />
+                    <span>Add / Switch Profile</span>
+                  </button>
+                </div>
+              </div>
             )}
           </div>
         </div>
@@ -191,23 +567,56 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
           </div>
         </div>
 
-        {/* Right Chrome: Status & Workspace Close */}
+        {/* Right Chrome: Backend Status */}
         <div className="flex items-center space-x-2 titlebar-no-drag text-xs">
           <div className="hidden md:flex items-center gap-1.5 text-[11px] text-zinc-500 bg-white border border-zinc-200 px-2 py-0.5 rounded">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
             <span>Port 8000 Ready</span>
           </div>
-
-          <button
-            onClick={onExitSession}
-            title="Switch Workspace / Sign Out"
-            className="flex items-center gap-1 text-[11px] font-medium text-zinc-600 hover:text-zinc-900 bg-white hover:bg-zinc-100 px-2 py-0.5 rounded border border-zinc-200 transition"
-          >
-            <LogOut className="w-3 h-3" />
-            <span>{isOffline ? "Close" : "Sign Out"}</span>
-          </button>
         </div>
       </header>
+
+      {/* ================= SYNC DATA REMINDER BANNER ================= */}
+      {showSyncReminder && (
+        <div className="bg-amber-50 border-b border-amber-200 px-3 py-1.5 flex items-center justify-between gap-3 shrink-0 text-xs">
+          <div className="flex items-center gap-2 text-amber-900 min-w-0">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+            <span className="font-medium truncate">
+              Reminder: Sync your marketplace data to keep orders, settlements, and inventory up to date.
+            </span>
+            {syncNotice && (
+              <span className="text-[11px] font-mono text-amber-700 bg-amber-100/80 border border-amber-200 px-1.5 py-0.5 rounded shrink-0">
+                {syncNotice}
+              </span>
+            )}
+            {isAwaitingLogin && activeSyncJobId && (
+              <button
+                onClick={handleConfirmMeeshoLogin}
+                className="px-2 py-0.5 rounded text-[11px] font-semibold bg-fuchsia-600 hover:bg-fuchsia-700 text-white transition cursor-pointer shrink-0"
+              >
+                I&apos;ve Logged In &amp; Save
+              </button>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={handleSyncData}
+              className="flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-semibold bg-amber-600 hover:bg-amber-700 text-white transition cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+              <span>Sync Data</span>
+            </button>
+            <button
+              onClick={() => setShowSyncReminder(false)}
+              title="Dismiss reminder"
+              aria-label="Dismiss sync data reminder"
+              className="p-0.5 rounded text-amber-700 hover:text-amber-950 hover:bg-amber-200/60 transition cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ================= 2. DESKTOP MAIN WORKBENCH (SPLIT PANE) ================= */}
       <div className="flex-1 flex overflow-hidden min-h-0">
@@ -230,7 +639,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   { id: "overview", label: "Overview", icon: TrendingUp, shortcut: "⌘1" },
                   { id: "inventory", label: "Inventory", icon: Package, shortcut: "⌘2" },
                   { id: "orders", label: "Orders", icon: ShoppingBag, shortcut: "⌘3" },
-                  { id: "returns", label: "Returns & RTO", icon: RotateCcw, badge: "4" }
+                  { id: "returns", label: "Returns & RTO", icon: RotateCcw, badge: "4" },
+                  { id: "settings", label: "Settings", icon: Settings, shortcut: "⌘," }
                 ].map((item) => {
                   const Icon = item.icon;
                   const isActive = activeNav === item.id;
@@ -373,7 +783,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   <span className="font-mono text-zinc-500">Nov 11</span>
                 </div>
                 <div className="text-[10px] text-zinc-400 truncate">
-                  State: {session.state || "Delhi"}
+                  State: {currentSession.state || "Delhi"}
                 </div>
               </div>
             ) : (
@@ -395,7 +805,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
               <span className="text-zinc-400">Workspace</span>
               <span className="text-zinc-300">/</span>
               <span className="font-semibold text-zinc-800 capitalize">
-                {activeNav === "gst" ? "GST Portal JSON" : activeNav}
+                {activeNav === "gst" ? "GST Portal JSON" : activeNav === "settings" ? "Settings" : activeNav}
               </span>
               <span className="text-zinc-300">•</span>
               <span className="font-mono text-[11px] text-zinc-500">
@@ -449,21 +859,73 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                     {startDate} &rarr; {endDate}
                   </span>
                 )}
+
+                <button
+                  onClick={handleSyncData}
+                  className="flex items-center gap-1.5 px-2.5 py-1 rounded text-[11px] font-semibold bg-zinc-900 hover:bg-zinc-800 text-white shadow-2xs transition cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  <span>Sync Data</span>
+                </button>
               </div>
             )}
           </div>
 
           {/* Scrollable View Area */}
-          <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+          <div className={`flex-1 overflow-y-auto ${activeNav === "settings" ? "p-0" : "p-4 sm:p-5"}`}>
             {activeNav === "inventory" ? (
-              <InventoryView session={session} />
+              <InventoryView session={currentSession} />
             ) : activeNav === "orders" ? (
-              <OrdersView session={session} initialTab="orders" />
+              <OrdersView session={currentSession} initialTab="orders" />
             ) : activeNav === "returns" ? (
-              <OrdersView session={session} initialTab="returns" />
+              <OrdersView session={currentSession} initialTab="returns" />
+            ) : activeNav === "gst" ? (
+              <GstView session={currentSession} />
+            ) : activeNav === "settlements" ? (
+              <SettlementsView
+                session={currentSession}
+                refreshToken={settlementsRefreshToken}
+                selectedChannel={selectedChannel}
+                onSelectChannel={setSelectedChannel}
+                onTriggerMeeshoSync={() => {
+                  setSelectedMeeshoSections(["payments"]);
+                  setSyncStep("meesho_options");
+                  setSyncError(null);
+                  setIsSyncModalOpen(true);
+                }}
+              />
+            ) : activeNav === "settings" ? (
+              <SettingsView
+                session={currentSession}
+                onExitSession={onExitSession}
+                onUpdateSession={(updated) => {
+                  const oldKey = profileKey(currentSession);
+                  setCurrentSession(updated);
+                  setProfiles((prev) => {
+                    const next = prev.map((p) => (profileKey(p) === oldKey ? updated : p));
+                    try {
+                      localStorage.setItem("sellora_profiles", JSON.stringify(next));
+                    } catch {}
+                    return next;
+                  });
+                  try { localStorage.setItem("sellora_session", JSON.stringify(updated)); } catch {}
+                }}
+              />
             ) : (
               /* ================= OVERVIEW WORKBENCH ================= */
               <div className="space-y-4 max-w-full">
+                {!showSyncReminder && syncNotice && (
+                  <div className="bg-zinc-50 border border-zinc-200/90 rounded-md px-3 py-1.5 flex items-center justify-between text-xs text-zinc-700">
+                    <span className="font-mono text-[11px]">{syncNotice}</span>
+                    <button
+                      onClick={() => setSyncNotice(null)}
+                      aria-label="Dismiss sync notice"
+                      className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
                 {/* 1. HERO NET PROFIT DESKTOP PANEL */}
                 <div className="bg-white border border-zinc-200/90 rounded-lg p-4 shadow-2xs">
                   <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
@@ -590,9 +1052,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                         Ingest Amazon MTR, Flipkart Settlement, or Meesho payment sheet to audit deductions.
                       </p>
                     </div>
-                    <button className="w-full py-1.5 px-2.5 text-xs font-medium rounded bg-zinc-900 hover:bg-zinc-800 text-white flex items-center justify-center gap-1.5 transition">
+                    <button
+                      onClick={() => setActiveNav("settlements")}
+                      className="w-full py-1.5 px-2.5 text-xs font-medium rounded bg-zinc-900 hover:bg-zinc-800 text-white flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
                       <UploadCloud className="w-3 h-3" />
-                      <span>Import Settlement File</span>
+                      <span>View Meesho Settlements</span>
                     </button>
                   </div>
 
@@ -626,7 +1091,10 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                         Format e-commerce B2C sales & credit notes directly into government portal JSON.
                       </p>
                     </div>
-                    <button className="w-full py-1.5 px-2.5 text-xs font-medium rounded bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-800 flex items-center justify-center gap-1.5 transition">
+                    <button
+                      onClick={() => setActiveNav("gst")}
+                      className="w-full py-1.5 px-2.5 text-xs font-medium rounded bg-white border border-zinc-200 hover:bg-zinc-50 text-zinc-800 flex items-center justify-center gap-1.5 transition"
+                    >
                       <span>Generate GSTR-1 JSON</span>
                     </button>
                   </div>
@@ -654,6 +1122,276 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
           <span className="text-zinc-400">Sellora Native v0.1.0</span>
         </div>
       </footer>
+
+      {/* ================= 4. SYNC CHANNEL SELECTOR MODAL ================= */}
+      {isSyncModalOpen && (
+        <div
+          onClick={() => setIsSyncModalOpen(false)}
+          className="fixed inset-0 z-50 bg-zinc-900/30 backdrop-blur-[1px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-xs bg-white border border-zinc-200 rounded-lg shadow-lg overflow-hidden"
+          >
+            <div className="px-3.5 py-2.5 border-b border-zinc-200/80 flex items-center justify-between bg-zinc-50">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-900">
+                {syncStep === "meesho_options" && (
+                  <button
+                    onClick={() => {
+                      setSyncStep("channel");
+                      setSyncError(null);
+                    }}
+                    aria-label="Back to channel list"
+                    className="p-0.5 mr-0.5 rounded text-zinc-500 hover:text-zinc-800 hover:bg-zinc-200/60 transition cursor-pointer"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" />
+                  </button>
+                )}
+                <RefreshCw className="w-3.5 h-3.5 text-zinc-600" />
+                <span>
+                  {syncStep === "meesho_options"
+                    ? "Meesho Sync Options"
+                    : syncStep === "meesho_login"
+                      ? "Meesho Login Required"
+                      : "Sync Marketplace Data"}
+                </span>
+              </div>
+              <button
+                onClick={() => setIsSyncModalOpen(false)}
+                aria-label="Close sync modal"
+                className="p-0.5 rounded text-zinc-400 hover:text-zinc-700 hover:bg-zinc-200/60 transition cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {syncStep === "channel" ? (
+              <div className="p-3 space-y-2">
+                <p className="text-[11px] text-zinc-500">
+                  Select a marketplace channel to sync:
+                </p>
+                <div className="space-y-1.5">
+                  {(
+                    [
+                      { name: "Meesho", dotClass: "bg-fuchsia-500" },
+                      { name: "Flipkart", dotClass: "bg-blue-500" },
+                      { name: "Amazon", dotClass: "bg-amber-500" }
+                    ] as const
+                  ).map((ch) => (
+                    <button
+                      key={ch.name}
+                      onClick={() => handleSelectSyncChannel(ch.name)}
+                      className="w-full flex items-center justify-between px-3 py-2 rounded-md border border-zinc-200 bg-white hover:bg-zinc-50 hover:border-zinc-300 text-xs font-medium text-zinc-800 transition cursor-pointer"
+                    >
+                      <span className="flex items-center gap-2">
+                        <span className={`w-2 h-2 rounded-full ${ch.dotClass}`} />
+                        <span>{ch.name}</span>
+                      </span>
+                      <span className="text-[11px] text-zinc-400">Select</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : syncStep === "meesho_login" ? (
+              <div className="p-3 space-y-3">
+                <div className="rounded-md border border-amber-200 bg-amber-50 p-2.5 text-[11px] text-amber-900 space-y-1">
+                  <p className="font-semibold">You are not logged in to Meesho Supplier Panel.</p>
+                  <p className="text-amber-800">
+                    Enter your Meesho credentials below to log in &amp; save them, or sign in directly inside the Chrome window.
+                  </p>
+                </div>
+
+                <form onSubmit={handleSubmitMeeshoCredentials} className="space-y-2">
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                      Meesho Email or Phone
+                    </label>
+                    <input
+                      type="text"
+                      value={meeshoUsername}
+                      onChange={(e) => setMeeshoUsername(e.target.value)}
+                      placeholder="seller@example.com or 9876543210"
+                      className="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:border-fuchsia-400"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-medium text-zinc-700 mb-1">
+                      Password
+                    </label>
+                    <input
+                      type="password"
+                      value={meeshoPassword}
+                      onChange={(e) => setMeeshoPassword(e.target.value)}
+                      placeholder="Enter Meesho password"
+                      className="w-full px-2.5 py-1.5 rounded-md border border-zinc-200 text-xs text-zinc-900 focus:outline-none focus:border-fuchsia-400"
+                    />
+                  </div>
+                  <label className="flex items-center gap-2 text-[11px] text-zinc-700 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={saveMeeshoCreds}
+                      onChange={(e) => setSaveMeeshoCreds(e.target.checked)}
+                      className="accent-fuchsia-600 rounded cursor-pointer"
+                    />
+                    <span>Save credentials locally for future auto-login</span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={isSubmittingCreds || !meeshoUsername.trim() || !meeshoPassword}
+                    className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-md bg-fuchsia-600 hover:bg-fuchsia-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    {isSubmittingCreds ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Logging in...</span>
+                      </>
+                    ) : (
+                      <span>Login &amp; Save Creds</span>
+                    )}
+                  </button>
+                </form>
+
+                {syncNotice && (
+                  <p className="text-[11px] text-zinc-600 bg-zinc-50 border border-zinc-200 rounded px-2 py-1.5">
+                    {syncNotice}
+                  </p>
+                )}
+
+                {syncError && (
+                  <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded px-2 py-1.5">
+                    {syncError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1 border-t border-zinc-100">
+                  <button
+                    type="button"
+                    onClick={handleCancelMeeshoSync}
+                    className="px-2.5 py-1.5 rounded-md border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-50 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleConfirmMeeshoLogin}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-fuchsia-200 bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-700 text-[11px] font-semibold transition cursor-pointer"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>I&apos;ve Logged In Manually</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="p-3 space-y-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-[11px] text-zinc-500">
+                    Choose what data to scrape in headed browser:
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedMeeshoSections(
+                        selectedMeeshoSections.length === MEESHO_SYNC_OPTIONS.length
+                          ? []
+                          : MEESHO_SYNC_OPTIONS.map((opt) => opt.id)
+                      )
+                    }
+                    className="text-[11px] font-medium text-fuchsia-600 hover:text-fuchsia-700 cursor-pointer"
+                  >
+                    {selectedMeeshoSections.length === MEESHO_SYNC_OPTIONS.length
+                      ? "Clear all"
+                      : "Select all"}
+                  </button>
+                </div>
+
+                <div className="space-y-1.5">
+                  {MEESHO_SYNC_OPTIONS.map((opt) => {
+                    const checked = selectedMeeshoSections.includes(opt.id);
+                    return (
+                      <label
+                        key={opt.id}
+                        className={`flex items-start gap-2.5 px-2.5 py-2 rounded-md border text-xs transition cursor-pointer ${
+                          checked
+                            ? "border-fuchsia-300 bg-fuchsia-50/50 text-zinc-900"
+                            : "border-zinc-200 bg-white hover:bg-zinc-50 text-zinc-700"
+                        }`}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleMeeshoSection(opt.id)}
+                          className="mt-0.5 accent-fuchsia-600 rounded cursor-pointer"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-medium leading-tight">{opt.label}</div>
+                          <div className="text-[10px] text-zinc-500 mt-0.5">{opt.description}</div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+
+                {savedCredsUsername && (
+                  <div className="flex items-center justify-between text-[11px] bg-emerald-50 border border-emerald-200 text-emerald-800 rounded px-2 py-1">
+                    <span className="truncate">Saved creds: {savedCredsUsername}</span>
+                    <button
+                      type="button"
+                      onClick={handleClearSavedMeeshoCreds}
+                      className="text-emerald-700 hover:text-emerald-950 font-medium underline ml-2 cursor-pointer shrink-0"
+                    >
+                      Clear
+                    </button>
+                  </div>
+                )}
+
+                {syncError && (
+                  <p className="text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded px-2 py-1.5">
+                    {syncError}
+                  </p>
+                )}
+
+                <div className="flex items-center justify-between gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={isSyncing}
+                    onClick={handleMeeshoLoginOnly}
+                    className="px-2 py-1.5 rounded-md border border-zinc-200 text-[11px] font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-50 transition cursor-pointer"
+                  >
+                    Login &amp; Save
+                  </button>
+                  <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsSyncModalOpen(false)}
+                    className="px-2.5 py-1.5 rounded-md border border-zinc-200 text-xs font-medium text-zinc-600 hover:bg-zinc-50 transition cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedMeeshoSections.length === 0 || isSyncing}
+                    onClick={handleStartMeeshoSync}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-fuchsia-600 hover:bg-fuchsia-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs font-semibold transition cursor-pointer"
+                  >
+                    {isSyncing ? (
+                      <>
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        <span>Starting...</span>
+                      </>
+                    ) : (
+                      <>
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Sync Now ({selectedMeeshoSections.length})</span>
+                      </>
+                    )}
+                  </button>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };
