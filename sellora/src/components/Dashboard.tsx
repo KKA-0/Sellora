@@ -25,6 +25,8 @@ import {
   ChevronDown,
   Check,
   Plus,
+  Eye,
+  EyeOff,
 } from "lucide-react";
 import { WorkspaceSession } from "../types";
 import { InventoryView } from "./InventoryView";
@@ -89,6 +91,22 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncNotice, setSyncNotice] = useState<string | null>(null);
   const [settlementsRefreshToken, setSettlementsRefreshToken] = useState<number>(0);
+  const [hideValuations, setHideValuations] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("sellora_hide_valuations") === "true";
+    } catch {
+      return false;
+    }
+  });
+  const toggleHideValuations = () => {
+    setHideValuations((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("sellora_hide_valuations", String(next));
+      } catch {}
+      return next;
+    });
+  };
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState<boolean>(false);
   const [profiles, setProfiles] = useState<WorkspaceSession[]>(() => {
     try {
@@ -567,8 +585,27 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
           </div>
         </div>
 
-        {/* Right Chrome: Backend Status */}
+        {/* Right Chrome: Privacy Toggle & Backend Status */}
         <div className="flex items-center space-x-2 titlebar-no-drag text-xs">
+          <button
+            type="button"
+            onClick={toggleHideValuations}
+            title={hideValuations ? "Show valuations" : "Hide valuations (Privacy mode)"}
+            aria-label={hideValuations ? "Show valuations" : "Hide valuations"}
+            className={`flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded border transition cursor-pointer ${
+              hideValuations
+                ? "bg-zinc-900 text-white border-zinc-900"
+                : "bg-white text-zinc-600 hover:text-zinc-900 hover:bg-zinc-100 border-zinc-200"
+            }`}
+          >
+            {hideValuations ? (
+              <EyeOff className="w-3.5 h-3.5" />
+            ) : (
+              <Eye className="w-3.5 h-3.5" />
+            )}
+            <span className="hidden sm:inline">{hideValuations ? "Hidden" : "Privacy"}</span>
+          </button>
+
           <div className="hidden md:flex items-center gap-1.5 text-[11px] text-zinc-500 bg-white border border-zinc-200 px-2 py-0.5 rounded">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
             <span>Port 8000 Ready</span>
@@ -874,19 +911,20 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
           {/* Scrollable View Area */}
           <div className={`flex-1 overflow-y-auto ${activeNav === "settings" ? "p-0" : "p-4 sm:p-5"}`}>
             {activeNav === "inventory" ? (
-              <InventoryView session={currentSession} />
+              <InventoryView session={currentSession} hideValuations={hideValuations} />
             ) : activeNav === "orders" ? (
-              <OrdersView session={currentSession} initialTab="orders" />
+              <OrdersView session={currentSession} initialTab="orders" hideValuations={hideValuations} />
             ) : activeNav === "returns" ? (
-              <OrdersView session={currentSession} initialTab="returns" />
+              <OrdersView session={currentSession} initialTab="returns" hideValuations={hideValuations} />
             ) : activeNav === "gst" ? (
-              <GstView session={currentSession} />
+              <GstView session={currentSession} hideValuations={hideValuations} />
             ) : activeNav === "settlements" ? (
               <SettlementsView
                 session={currentSession}
                 refreshToken={settlementsRefreshToken}
                 selectedChannel={selectedChannel}
                 onSelectChannel={setSelectedChannel}
+                hideValuations={hideValuations}
                 onTriggerMeeshoSync={() => {
                   setSelectedMeeshoSections(["payments"]);
                   setSyncStep("meesho_options");
@@ -942,7 +980,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
 
                       <div className="flex items-baseline gap-2.5 mt-1">
                         <div className="text-2xl sm:text-3xl font-bold font-mono tracking-tight text-zinc-900">
-                          ₹ {metrics.netProfit.toLocaleString("en-IN")}
+                          {hideValuations ? "₹ ••••••" : `₹ ${metrics.netProfit.toLocaleString("en-IN")}`}
                         </div>
                         <div className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded font-mono">
                           {metrics.netProfitMargin}% Net Margin
@@ -959,7 +997,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                       <div className="border-r border-zinc-200/60 pr-2">
                         <div className="text-[10px] text-zinc-400 uppercase">Gross Sales</div>
                         <div className="font-semibold text-zinc-900 mt-0.5 text-xs">
-                          ₹ {metrics.grossSales.toLocaleString("en-IN")}
+                          {hideValuations ? "₹ ••••••" : `₹ ${metrics.grossSales.toLocaleString("en-IN")}`}
                         </div>
                         <div className="text-[9px] text-zinc-400 mt-0.5">100% Revenue</div>
                       </div>
@@ -967,7 +1005,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                       <div className="border-r border-zinc-200/60 pr-2">
                         <div className="text-[10px] text-rose-500 uppercase">Platform & Shipping</div>
                         <div className="font-semibold text-rose-600 mt-0.5 text-xs">
-                          - ₹ {metrics.marketplaceFees.toLocaleString("en-IN")}
+                          {hideValuations ? "₹ ••••••" : `- ₹ ${metrics.marketplaceFees.toLocaleString("en-IN")}`}
                         </div>
                         <div className="text-[9px] text-zinc-400 mt-0.5">~23.5% Fees</div>
                       </div>
@@ -975,7 +1013,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                       <div className="border-r border-zinc-200/60 pr-2">
                         <div className="text-[10px] text-amber-600 uppercase">Product COGS</div>
                         <div className="font-semibold text-amber-700 mt-0.5 text-xs">
-                          - ₹ {metrics.cogs.toLocaleString("en-IN")}
+                          {hideValuations ? "₹ ••••••" : `- ₹ ${metrics.cogs.toLocaleString("en-IN")}`}
                         </div>
                         <div className="text-[9px] text-zinc-400 mt-0.5">Purchase cost</div>
                       </div>
@@ -983,7 +1021,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                       <div>
                         <div className="text-[10px] text-emerald-600 uppercase font-bold">Net Profit</div>
                         <div className="font-bold text-emerald-700 mt-0.5 text-xs">
-                          = ₹ {metrics.netProfit.toLocaleString("en-IN")}
+                          {hideValuations ? "₹ ••••••" : `= ₹ ${metrics.netProfit.toLocaleString("en-IN")}`}
                         </div>
                         <div className="text-[9px] text-emerald-600 mt-0.5">In-Hand</div>
                       </div>
@@ -996,7 +1034,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   <div className="bg-white border border-zinc-200/90 p-3 rounded-lg shadow-2xs">
                     <div className="text-[11px] text-zinc-400 font-medium">Gross Sales Volume</div>
                     <div className="text-lg font-bold font-mono text-zinc-900 mt-1">
-                      ₹ {metrics.grossSales.toLocaleString("en-IN")}
+                      {hideValuations ? "₹ ••••••" : `₹ ${metrics.grossSales.toLocaleString("en-IN")}`}
                     </div>
                     <div className="text-[10px] text-emerald-600 font-medium mt-0.5 flex items-center gap-0.5">
                       <ArrowUpRight className="w-2.5 h-2.5" />
@@ -1007,7 +1045,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   <div className="bg-white border border-zinc-200/90 p-3 rounded-lg shadow-2xs">
                     <div className="text-[11px] text-zinc-400 font-medium">Net Settlement Receivable</div>
                     <div className="text-lg font-bold font-mono text-zinc-900 mt-1">
-                      ₹ {metrics.netSettlement.toLocaleString("en-IN")}
+                      {hideValuations ? "₹ ••••••" : `₹ ${metrics.netSettlement.toLocaleString("en-IN")}`}
                     </div>
                     <div className="text-[10px] text-zinc-400 mt-0.5 font-mono">
                       Post platform deduction
@@ -1031,7 +1069,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   <div className="bg-white border border-zinc-200/90 p-3 rounded-lg shadow-2xs">
                     <div className="text-[11px] text-zinc-400 font-medium">Net GST Output Liability</div>
                     <div className="text-lg font-bold font-mono text-zinc-900 mt-1">
-                      ₹ {metrics.gstLiability.toLocaleString("en-IN")}
+                      {hideValuations ? "₹ ••••••" : `₹ ${metrics.gstLiability.toLocaleString("en-IN")}`}
                     </div>
                     <div className="text-[10px] text-zinc-400 mt-0.5 font-mono">
                       GSTR-1 JSON Ready

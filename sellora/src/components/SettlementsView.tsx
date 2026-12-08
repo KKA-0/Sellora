@@ -93,6 +93,7 @@ interface SettlementsViewProps {
   selectedChannel?: string;
   onSelectChannel?: (channel: string) => void;
   onTriggerMeeshoSync?: () => void;
+  hideValuations?: boolean;
 }
 
 const PLATFORMS: {
@@ -190,7 +191,10 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
   selectedChannel,
   onSelectChannel,
   onTriggerMeeshoSync,
+  hideValuations = false,
 }) => {
+  const maskMoney = (amount: number, showSign = false): string =>
+    hideValuations ? "₹ ••••••" : formatINR(amount, showSign);
   const [data, setData] = useState<MeeshoSettlementSummary | null>(null);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -674,7 +678,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                     isSelected ? "bg-white/15 text-zinc-100" : "bg-white text-zinc-500"
                   }`}
                 >
-                  {formatINR(platNet)}
+                  {maskMoney(platNet)}
                 </span>
               </button>
             );
@@ -769,7 +773,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 </div>
                 <div className="flex items-baseline justify-between">
                   <span className="text-base font-bold font-mono text-zinc-900">
-                    {formatINR(stats.netPayout)}
+                    {maskMoney(stats.netPayout)}
                   </span>
                   <span className="text-[10px] font-mono text-zinc-500">
                     {stats.payoutsCount} cycles &bull; {stats.ordersCount} orders
@@ -843,7 +847,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 <Landmark className="w-3.5 h-3.5 text-emerald-600" />
               </div>
               <div className="text-xl font-bold font-mono text-zinc-900 mt-1">
-                {formatINR(totals.total_net_payout)}
+                {maskMoney(totals.total_net_payout)}
               </div>
               <div className="text-[10px] text-emerald-700 font-medium mt-1 font-mono">
                 Across {totals.total_payouts} bank settlements
@@ -856,7 +860,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 <TrendingUp className="w-3.5 h-3.5 text-emerald-600" />
               </div>
               <div className="text-xl font-bold font-mono text-zinc-900 mt-1">
-                {formatINR(totals.total_delivered_amount)}
+                {maskMoney(totals.total_delivered_amount)}
               </div>
               <div className="text-[10px] text-zinc-500 mt-1 font-mono">
                 {totals.delivered_orders} delivered sub-orders
@@ -869,7 +873,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 <TrendingDown className="w-3.5 h-3.5 text-rose-600" />
               </div>
               <div className="text-xl font-bold font-mono text-rose-600 mt-1">
-                -{formatINR(totals.total_return_deductions)}
+                {hideValuations ? "₹ ••••••" : `-${formatINR(totals.total_return_deductions)}`}
               </div>
               <div className="text-[10px] text-rose-600/90 mt-1 font-mono">
                 {totals.return_orders} returned sub-orders
@@ -882,7 +886,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 <Layers className="w-3.5 h-3.5 text-zinc-500" />
               </div>
               <div className="text-xl font-bold font-mono text-zinc-900 mt-1">
-                {formatINR(avgPayout)}
+                {maskMoney(avgPayout)}
               </div>
               <div className="text-[10px] text-zinc-500 mt-1 font-mono">
                 {totals.unique_skus} unique SKUs settled
@@ -955,7 +959,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                           textAnchor="end"
                           className="fill-zinc-400 text-[10px] font-mono"
                         >
-                          ₹{val}
+                          {hideValuations ? "₹•••" : `₹${val}`}
                         </text>
                       </g>
                     );
@@ -1005,7 +1009,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                             textAnchor="middle"
                             className="fill-zinc-600 text-[9px] font-mono font-semibold"
                           >
-                            ₹{Math.round(p.net_payout)}
+                            {hideValuations ? "₹•••" : `₹${Math.round(p.net_payout)}`}
                           </text>
                           <text
                             x={cx}
@@ -1106,15 +1110,15 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                     </span>
                     <div className="flex items-center gap-3">
                       <span className="text-emerald-300">
-                        Delivered: {formatINR(chartPayouts[hoveredBarIdx].deliveredAmt)} (
+                        Delivered: {maskMoney(chartPayouts[hoveredBarIdx].deliveredAmt)} (
                         {chartPayouts[hoveredBarIdx].delivered_count})
                       </span>
                       <span className="text-rose-300">
-                        Returns: -{formatINR(chartPayouts[hoveredBarIdx].returnAmt)} (
+                        Returns: {hideValuations ? "₹ ••••••" : `-${formatINR(chartPayouts[hoveredBarIdx].returnAmt)}`} (
                         {chartPayouts[hoveredBarIdx].return_count})
                       </span>
                       <span className="font-bold text-white">
-                        Net: {formatINR(chartPayouts[hoveredBarIdx].net_payout)}
+                        Net: {maskMoney(chartPayouts[hoveredBarIdx].net_payout)}
                       </span>
                     </div>
                   </div>
@@ -1205,7 +1209,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                               sku.net_amount >= 0 ? "text-zinc-900" : "text-rose-600"
                             }`}
                           >
-                            {formatINR(sku.net_amount)}
+                            {maskMoney(sku.net_amount)}
                           </span>
                         </div>
                         <div className="w-full h-1.5 bg-zinc-100 rounded-full overflow-hidden">
@@ -1354,13 +1358,13 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                               </div>
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono text-zinc-700">
-                              {formatINR(payout.order_amount)}
+                              {maskMoney(payout.order_amount)}
                             </td>
                             <td className="py-2.5 px-3 text-right font-mono text-zinc-500">
-                              {claimsRecov !== 0 ? formatINR(claimsRecov) : "₹0.00"}
+                              {claimsRecov !== 0 ? maskMoney(claimsRecov) : maskMoney(0)}
                             </td>
                             <td className="py-2.5 px-4 text-right font-mono font-semibold text-emerald-700">
-                              {formatINR(payout.net_payout)}
+                              {maskMoney(payout.net_payout)}
                             </td>
                           </tr>
 
@@ -1433,10 +1437,10 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                                                   </span>
                                                 </td>
                                                 <td className="py-1.5 px-3 text-right font-mono text-zinc-600">
-                                                  {formatINR(ord.order_amount)}
+                                                  {maskMoney(ord.order_amount)}
                                                 </td>
                                                 <td className="py-1.5 px-3 text-right font-mono text-zinc-500">
-                                                  {formatINR(ord.claims + ord.recoveries)}
+                                                  {maskMoney(ord.claims + ord.recoveries)}
                                                 </td>
                                                 <td
                                                   className={`py-1.5 px-3 text-right font-mono font-semibold ${
@@ -1445,7 +1449,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                                                       : "text-emerald-700"
                                                   }`}
                                                 >
-                                                  {formatINR(ord.net_amount)}
+                                                  {maskMoney(ord.net_amount)}
                                                 </td>
                                               </tr>
                                             );
@@ -1523,14 +1527,14 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                             {ord.utr || "—"}
                           </td>
                           <td className="py-2 px-3 text-right font-mono text-zinc-600">
-                            {formatINR(ord.order_amount)}
+                            {maskMoney(ord.order_amount)}
                           </td>
                           <td
                             className={`py-2 px-4 text-right font-mono font-semibold ${
                               ord.net_amount < 0 ? "text-rose-600" : "text-emerald-700"
                             }`}
                           >
-                            {formatINR(ord.net_amount)}
+                            {maskMoney(ord.net_amount)}
                           </td>
                         </tr>
                       );

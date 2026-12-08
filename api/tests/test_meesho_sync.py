@@ -48,7 +48,7 @@ def test_meesho_sync_triggers_job_and_deduplicates_sections():
         "started_at": "2026-12-06T00:00:00+00:00",
         "finished_at": None,
     }
-    with patch("main.start_meesho_sync_job", return_value=fake_job) as mock_start:
+    with patch("routers.sync.start_meesho_sync_job", return_value=fake_job) as mock_start:
         res = client.post(
             "/api/sync/meesho",
             json={"sections": ["orders", "inventory", "orders"]},
@@ -127,7 +127,7 @@ def test_scrape_payments_skips_existing_and_captures_missing_dates(tmp_path: Pat
 
 def test_get_saved_meesho_payments_endpoint():
     sample = {"2026-11-18": {"date": "2026-11-18"}}
-    with patch("main.load_saved_payments", return_value=sample):
+    with patch("routers.sync.load_saved_payments", return_value=sample):
         res = client.get("/api/sync/meesho/payments")
     assert res.status_code == 200
     body = res.json()
@@ -164,13 +164,13 @@ def test_meesho_login_only_and_confirm_endpoints():
         "started_at": "2026-12-06T00:00:00+00:00",
         "finished_at": None,
     }
-    with patch("main.start_meesho_sync_job", return_value=fake_job) as mock_start:
+    with patch("routers.sync.start_meesho_sync_job", return_value=fake_job) as mock_start:
         res = client.post("/api/sync/meesho/login")
     assert res.status_code == 200
     mock_start.assert_called_once_with([])
     assert res.json()["job_id"] == "login-job-1"
 
-    with patch("main.confirm_meesho_login", return_value=fake_job) as mock_confirm:
+    with patch("routers.sync.confirm_meesho_login", return_value=fake_job) as mock_confirm:
         res_ok = client.post("/api/sync/meesho/confirm-login/login-job-1")
     assert res_ok.status_code == 200
     mock_confirm.assert_called_once_with("login-job-1")
@@ -210,7 +210,7 @@ def test_submit_meesho_login_credentials_endpoint():
         "started_at": "2026-12-06T00:00:00+00:00",
         "finished_at": None,
     }
-    with patch("main.submit_meesho_credentials", return_value=fake_job) as mock_submit:
+    with patch("routers.sync.submit_meesho_credentials", return_value=fake_job) as mock_submit:
         res = client.post(
             "/api/sync/meesho/submit-login/login-job-2",
             json={
@@ -313,7 +313,7 @@ def test_summarize_saved_payments_and_settlements_endpoint():
     assert summary["payouts"][0]["utr"] == "AXISCN1545033938"
     assert len(summary["sku_breakdown"]) == 2
 
-    with patch("main.load_saved_payments", return_value=sample_payments):
+    with patch("routers.sync.load_saved_payments", return_value=sample_payments):
         res = client.get("/api/settlements/meesho")
     assert res.status_code == 200
     body = res.json()

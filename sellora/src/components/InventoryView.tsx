@@ -15,6 +15,7 @@ import { InventoryItem, WorkspaceSession } from "../types";
 
 interface InventoryViewProps {
   session: WorkspaceSession;
+  hideValuations?: boolean;
 }
 
 const DEFAULT_SAMPLE_ITEMS: InventoryItem[] = [
@@ -85,7 +86,7 @@ const DEFAULT_SAMPLE_ITEMS: InventoryItem[] = [
   }
 ];
 
-export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
+export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValuations = false }) => {
   const storageKey = `sellora_inventory_${session.businessName || "default"}`;
 
   const [items, setItems] = useState<InventoryItem[]>(() => {
@@ -515,14 +516,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
         <div className="border-r border-zinc-200/80 pr-2">
           <div className="text-[10px] text-zinc-400 uppercase">Capital Invested (Cost)</div>
           <div className="font-semibold text-zinc-900 mt-0.5">
-            ₹ {totalCostValuation.toLocaleString("en-IN")}
+            {hideValuations ? "₹ ••••••" : `₹ ${totalCostValuation.toLocaleString("en-IN")}`}
           </div>
         </div>
 
         <div className="border-r border-zinc-200/80 pr-2">
           <div className="text-[10px] text-zinc-400 uppercase">Retail Valuation</div>
           <div className="font-semibold text-zinc-900 mt-0.5">
-            ₹ {totalRetailValuation.toLocaleString("en-IN")}
+            {hideValuations ? "₹ ••••••" : `₹ ${totalRetailValuation.toLocaleString("en-IN")}`}
           </div>
         </div>
 
@@ -705,7 +706,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
                             className="w-16 px-1 py-0.5 text-right bg-white border border-zinc-300 rounded text-xs focus:outline-none"
                           />
                         ) : (
-                          <span>₹ {item.sellerPrice}</span>
+                          <span>{hideValuations ? "₹ ••••" : `₹ ${item.sellerPrice}`}</span>
                         )}
                       </td>
 
@@ -722,14 +723,14 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session }) => {
                             className="w-16 px-1 py-0.5 text-right bg-white border border-zinc-300 rounded text-xs focus:outline-none"
                           />
                         ) : (
-                          <span>₹ {item.listingPrice}</span>
+                          <span>{hideValuations ? "₹ ••••" : `₹ ${item.listingPrice}`}</span>
                         )}
                       </td>
 
                       {/* Gross Margin */}
                       <td className="py-1.5 px-3 text-right font-mono">
                         <div className="font-semibold text-zinc-900 text-xs">
-                          ₹ {marginVal}
+                          {hideValuations ? "₹ ••••" : `₹ ${marginVal}`}
                         </div>
                         <div
                           className={`text-[9px] ${
