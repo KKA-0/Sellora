@@ -1,4 +1,4 @@
-name: Release macOS App
+name: Release Desktop App
 
 on:
   push:
@@ -10,16 +10,21 @@ permissions:
   contents: write
 
 jobs:
-  release-macos:
+  release:
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: macos-latest
             target: aarch64-apple-darwin
+            platform: macos
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: windows
           # Uncomment below to also build for Intel Macs (x86_64):
           # - os: macos-15-intel
           #   target: x86_64-apple-darwin
+          #   platform: macos
 
     runs-on: ${{ matrix.os }}
 
@@ -50,14 +55,20 @@ jobs:
           enable-cache: true
           cache-dependency-glob: 'api/uv.lock'
 
-      - name: Build Python API sidecar
+      - name: Build Python API sidecar (macOS)
+        if: matrix.platform == 'macos'
         run: ./api/build_sidecar.sh ${{ matrix.target }}
+
+      - name: Build Python API sidecar (Windows)
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: ./api/build_sidecar.ps1 -TargetTriple ${{ matrix.target }}
 
       - name: Install frontend dependencies
         working-directory: sellora
         run: npm ci
 
-      - name: Build and release Tauri macOS app
+      - name: Build and release Tauri desktop app
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -73,7 +84,10 @@ jobs:
           projectPath: sellora
           tagName: v__VERSION__
           releaseName: 'Sellora v__VERSION__'
-          releaseBody: 'Download the `.dmg` installer below for macOS.'
+          releaseBody: |
+            Download the installer for your platform below:
+            - **macOS (Apple Silicon):** `.dmg` (if macOS reports *"damaged and can't be opened"* on an unsigned build, run `xattr -cr /Applications/Sellora.app` after dragging to Applications)
+            - **Windows (x64):** `.msi` or `-setup.exe` (if SmartScreen appears on an unsigned build, click **More info → Run anyway**)
           releaseDraft: false
           prerelease: false
           args: --target ${{ matrix.target }}

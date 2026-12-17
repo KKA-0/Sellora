@@ -34,11 +34,17 @@ fn spawn_api_sidecar() -> Option<Child> {
         return None;
     }
 
-    match Command::new(&sidecar_path)
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut cmd = Command::new(&sidecar_path);
+    cmd.stdout(Stdio::null()).stderr(Stdio::null());
+
+    #[cfg(target_os = "windows")]
     {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+
+    match cmd.spawn() {
         Ok(child) => Some(child),
         Err(err) => {
             eprintln!("Failed to launch Sellora API sidecar: {err}");
