@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Tauri build & bundled sidecar binaries
+src-tauri/target/
+src-tauri/binaries/sellora-api-*

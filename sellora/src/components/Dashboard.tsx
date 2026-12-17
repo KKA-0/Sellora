@@ -913,11 +913,11 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
             {activeNav === "inventory" ? (
               <InventoryView session={currentSession} hideValuations={hideValuations} />
             ) : activeNav === "orders" ? (
-              <OrdersView session={currentSession} initialTab="orders" hideValuations={hideValuations} />
+              <OrdersView session={currentSession} initialTab="orders" />
             ) : activeNav === "returns" ? (
-              <OrdersView session={currentSession} initialTab="returns" hideValuations={hideValuations} />
+              <OrdersView session={currentSession} initialTab="returns" />
             ) : activeNav === "gst" ? (
-              <GstView session={currentSession} hideValuations={hideValuations} />
+              <GstView session={currentSession} />
             ) : activeNav === "settlements" ? (
               <SettlementsView
                 session={currentSession}

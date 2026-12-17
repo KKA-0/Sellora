@@ -1,5 +1,51 @@
+use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use tauri::Manager;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
+use std::time::Duration;
+use tauri::{Manager, RunEvent};
+
+struct SidecarState(Mutex<Option<Child>>);
+
+fn is_api_running() -> bool {
+    let addr: SocketAddr = "127.0.0.1:8000".parse().expect("valid socket addr");
+    TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
+}
+
+fn spawn_api_sidecar() -> Option<Child> {
+    if is_api_running() {
+        return None;
+    }
+
+    let exe_path = std::env::current_exe().ok()?;
+    let exe_dir = exe_path.parent()?;
+
+    #[cfg(target_os = "windows")]
+    let sidecar_name = "sellora-api.exe";
+    #[cfg(not(target_os = "windows"))]
+    let sidecar_name = "sellora-api";
+
+    let sidecar_path = exe_dir.join(sidecar_name);
+    if !sidecar_path.exists() {
+        eprintln!(
+            "Sellora API sidecar not found at {}; skipping auto-launch.",
+            sidecar_path.display()
+        );
+        return None;
+    }
+
+    match Command::new(&sidecar_path)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(child) => Some(child),
+        Err(err) => {
+            eprintln!("Failed to launch Sellora API sidecar: {err}");
+            None
+        }
+    }
+}
 
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 #[tauri::command]
@@ -64,9 +110,31 @@ fn save_download_file(
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .manage(SidecarState(Mutex::new(None)))
+        .setup(|app| {
+            if let Some(child) = spawn_api_sidecar() {
+                let state = app.state::<SidecarState>();
+                if let Ok(mut guard) = state.0.lock() {
+                    *guard = Some(child);
+                }
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![greet, save_download_file])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application");
+
+    app.run(|app_handle, event| {
+        if let RunEvent::Exit = event {
+            let state = app_handle.state::<SidecarState>();
+            if let Ok(mut guard) = state.0.lock() {
+                if let Some(mut child) = guard.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+    });
 }
