@@ -2,8 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AuthGateway } from "./components/AuthGateway";
 import { BackendLoadingScreen } from "./components/BackendLoadingScreen";
 import { Dashboard } from "./components/Dashboard";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { WorkspaceSession } from "./types";
 import { API_BASE } from "./utils/ordersStorage";
+import { UpdaterProvider } from "./utils/updater";
 import "./App.css";
 
 type BackendStatus = "checking" | "ready" | "unavailable";
@@ -132,24 +134,33 @@ function App() {
     }
   };
 
-  if (backendStatus !== "ready") {
-    return (
-      <BackendLoadingScreen
-        attempt={healthAttempt}
-        isChecking={isCheckingHealth}
-        lastError={healthError}
-        onRetry={() => {
-          void checkBackendHealth();
-        }}
-      />
-    );
-  }
+  const renderContent = () => {
+    if (backendStatus !== "ready") {
+      return (
+        <BackendLoadingScreen
+          attempt={healthAttempt}
+          isChecking={isCheckingHealth}
+          lastError={healthError}
+          onRetry={() => {
+            void checkBackendHealth();
+          }}
+        />
+      );
+    }
 
-  if (!session) {
-    return <AuthGateway onStartSession={handleStartSession} />;
-  }
+    if (!session) {
+      return <AuthGateway onStartSession={handleStartSession} />;
+    }
 
-  return <Dashboard session={session} onExitSession={handleExitSession} />;
+    return <Dashboard session={session} onExitSession={handleExitSession} />;
+  };
+
+  return (
+    <UpdaterProvider>
+      {renderContent()}
+      <UpdateBanner />
+    </UpdaterProvider>
+  );
 }
 
 export default App;

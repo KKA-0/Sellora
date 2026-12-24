@@ -36,6 +36,7 @@ import { GstView } from "./GstView";
 import { SettingsView } from "./SettingsView";
 import { SettlementsView } from "./SettlementsView";
 import { PackagingView } from "./PackagingView";
+import { useAppUpdater } from "../utils/updater";
 
 interface DashboardProps {
   session: WorkspaceSession;
@@ -55,6 +56,7 @@ const MEESHO_SYNC_OPTIONS: { id: MeeshoSyncSection; label: string; description: 
 ];
 
 export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) => {
+  const { updateInfo } = useAppUpdater();
   const [currentSession, setCurrentSession] = useState<WorkspaceSession>(session);
   const [selectedChannel, setSelectedChannel] = useState<string>("All Channels");
   const [activeNav, setActiveNav] = useState<string>("overview");
@@ -680,7 +682,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   { id: "orders", label: "Orders", icon: ShoppingBag, shortcut: "⌘3" },
                   { id: "returns", label: "Returns & RTO", icon: RotateCcw, badge: "4" },
                   { id: "packaging", label: "Packaging", icon: Video, shortcut: "⌘5" },
-                  { id: "settings", label: "Settings", icon: Settings, shortcut: "⌘," }
+                  {
+                    id: "settings",
+                    label: "Settings",
+                    icon: Settings,
+                    shortcut: "⌘,",
+                    badge: updateInfo?.updateAvailable ? "Update" : undefined,
+                  }
                 ].map((item) => {
                   const Icon = item.icon;
                   const isActive = activeNav === item.id;

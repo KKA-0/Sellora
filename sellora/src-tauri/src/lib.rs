@@ -1,3 +1,5 @@
+mod updater;
+
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -128,7 +130,14 @@ pub fn run() {
             }
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![greet, save_download_file])
+        .invoke_handler(tauri::generate_handler![
+            greet,
+            save_download_file,
+            updater::get_app_version,
+            updater::check_for_update,
+            updater::download_and_install_update,
+            updater::exit_app
+        ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");
 
