@@ -6,6 +6,7 @@ from pydantic import BaseModel
 from routers.gst import router as gst_router
 from routers.inventory import router as inventory_router
 from routers.overview import router as overview_router
+from routers.packaging import router as packaging_router
 from routers.sync import router as sync_router
 
 app = FastAPI(
@@ -33,6 +34,7 @@ app.include_router(overview_router)
 app.include_router(inventory_router)
 app.include_router(gst_router)
 app.include_router(sync_router)
+app.include_router(packaging_router)
 
 
 class HealthResponse(BaseModel):

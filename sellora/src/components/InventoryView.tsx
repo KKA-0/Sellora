@@ -102,8 +102,18 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
     return DEFAULT_SAMPLE_ITEMS;
   });
 
+  const enabledChannels = ["Amazon", "Flipkart", "Meesho"].filter((ch) =>
+    (session.channels ?? ["Amazon", "Flipkart", "Meesho"]).includes(ch)
+  );
+  const selectableChannels =
+    enabledChannels.length > 0 ? enabledChannels : ["Amazon", "Flipkart", "Meesho"];
+
   const [searchQuery, setSearchQuery] = useState("");
   const [channelFilter, setChannelFilter] = useState("All");
+  const effectiveChannelFilter =
+    channelFilter !== "All" && !enabledChannels.includes(channelFilter)
+      ? "All"
+      : channelFilter;
   const [stockStatusFilter, setStockStatusFilter] = useState("All");
 
   // Upload modal state
@@ -121,7 +131,9 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
     hsn: "",
     gstRate: ""
   });
-  const [defaultUploadChannel, setDefaultUploadChannel] = useState("Amazon");
+  const [defaultUploadChannel, setDefaultUploadChannel] = useState(
+    selectableChannels[0] || "Amazon"
+  );
 
   // Inline edit state
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -140,7 +152,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
   const [newItem, setNewItem] = useState({
     sku: "",
     title: "",
-    channel: "Amazon",
+    channel: selectableChannels[0] || "Amazon",
     stock: 0,
     listingPrice: 0,
     sellerPrice: 0,
@@ -422,7 +434,7 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
     setNewItem({
       sku: "",
       title: "",
-      channel: "Amazon",
+      channel: selectableChannels[0] || "Amazon",
       stock: 0,
       listingPrice: 0,
       sellerPrice: 0,
@@ -455,7 +467,10 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
       item.title.toLowerCase().includes(searchQuery.toLowerCase());
 
     const matchesChannel =
-      channelFilter === "All" || item.channel === channelFilter;
+      effectiveChannelFilter === "All"
+        ? !["Amazon", "Flipkart", "Meesho"].includes(item.channel) ||
+          enabledChannels.includes(item.channel)
+        : item.channel === effectiveChannelFilter;
 
     const matchesStock =
       stockStatusFilter === "All" ||
@@ -466,17 +481,23 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
     return matchesSearch && matchesChannel && matchesStock;
   });
 
-  const totalSKUs = items.length;
-  const totalUnits = items.reduce((acc, curr) => acc + curr.stock, 0);
-  const totalCostValuation = items.reduce(
+  const enabledChannelItems = items.filter(
+    (item) =>
+      !["Amazon", "Flipkart", "Meesho"].includes(item.channel) ||
+      enabledChannels.includes(item.channel)
+  );
+
+  const totalSKUs = enabledChannelItems.length;
+  const totalUnits = enabledChannelItems.reduce((acc, curr) => acc + curr.stock, 0);
+  const totalCostValuation = enabledChannelItems.reduce(
     (acc, curr) => acc + curr.stock * curr.sellerPrice,
     0
   );
-  const totalRetailValuation = items.reduce(
+  const totalRetailValuation = enabledChannelItems.reduce(
     (acc, curr) => acc + curr.stock * curr.listingPrice,
     0
   );
-  const lowStockCount = items.filter((i) => i.stock < 10).length;
+  const lowStockCount = enabledChannelItems.filter((i) => i.stock < 10).length;
 
   return (
     <div className="space-y-3 font-sans">
@@ -551,12 +572,12 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
           </div>
 
           <div className="flex items-center bg-zinc-100 p-0.5 rounded border border-zinc-200 text-xs">
-            {["All", "Amazon", "Flipkart", "Meesho"].map((ch) => (
+            {["All", ...enabledChannels].map((ch) => (
               <button
                 key={ch}
                 onClick={() => setChannelFilter(ch)}
                 className={`px-2 py-0.5 rounded text-[11px] font-medium transition ${
-                  channelFilter === ch
+                  effectiveChannelFilter === ch
                     ? "bg-white text-zinc-900 shadow-2xs font-semibold"
                     : "text-zinc-500 hover:text-zinc-800"
                 }`}
@@ -824,13 +845,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
                 Default Channel
               </label>
               <select
-                value={defaultUploadChannel}
+                value={selectableChannels.includes(defaultUploadChannel) ? defaultUploadChannel : selectableChannels[0]}
                 onChange={(e) => setDefaultUploadChannel(e.target.value)}
                 className="w-full bg-zinc-50 border border-zinc-200 rounded px-2.5 py-1 text-xs text-zinc-900 focus:outline-none"
               >
-                <option value="Amazon">Amazon.in</option>
-                <option value="Flipkart">Flipkart</option>
-                <option value="Meesho">Meesho</option>
+                {selectableChannels.map((ch) => (
+                  <option key={ch} value={ch}>
+                    {ch === "Amazon" ? "Amazon.in" : ch}
+                  </option>
+                ))}
               </select>
             </div>
 
@@ -984,13 +1007,15 @@ export const InventoryView: React.FC<InventoryViewProps> = ({ session, hideValua
                 <div className="space-y-1">
                   <label className="text-[11px] font-medium text-zinc-700">Channel</label>
                   <select
-                    value={newItem.channel}
+                    value={selectableChannels.includes(newItem.channel) ? newItem.channel : selectableChannels[0]}
                     onChange={(e) => setNewItem({ ...newItem, channel: e.target.value })}
                     className="w-full bg-zinc-50 border border-zinc-200 rounded px-2 py-1 focus:bg-white focus:outline-none"
                   >
-                    <option value="Amazon">Amazon</option>
-                    <option value="Flipkart">Flipkart</option>
-                    <option value="Meesho">Meesho</option>
+                    {selectableChannels.map((ch) => (
+                      <option key={ch} value={ch}>
+                        {ch}
+                      </option>
+                    ))}
                   </select>
                 </div>
 

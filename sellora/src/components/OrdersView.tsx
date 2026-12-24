@@ -15,155 +15,35 @@ import {
 } from "lucide-react";
 import Papa from "papaparse";
 import { OrderItem, OrderStatus, ReturnStatus, WorkspaceSession } from "../types";
+import {
+  deleteVideosForOrderApi,
+  loadOrdersFromStorage,
+  saveOrdersToStorage,
+  shouldAutoDeleteVideos,
+} from "../utils/ordersStorage";
 
 interface OrdersViewProps {
   session: WorkspaceSession;
   initialTab?: "orders" | "returns";
 }
 
-const DEFAULT_SAMPLE_ORDERS: OrderItem[] = [
-  {
-    id: "ord-1",
-    orderId: "403-8821943-1940212",
-    date: "2026-11-18",
-    channel: "Amazon",
-    sku: "AMZ-COT-SHT-BLU-M",
-    title: "Men Pure Cotton Regular Fit Shirt - Sky Blue (M)",
-    quantity: 1,
-    orderValue: 899,
-    customerState: "Maharashtra",
-    status: "delivered"
-  },
-  {
-    id: "ord-2",
-    orderId: "OD39102948201948",
-    date: "2026-11-16",
-    channel: "Flipkart",
-    sku: "FK-RUN-SHO-BLK-09",
-    title: "Lightweight Breathable Running Shoes - Black (UK 9)",
-    quantity: 1,
-    orderValue: 1249,
-    customerState: "Karnataka",
-    status: "customer_return",
-    returnDetails: {
-      returnType: "customer_return",
-      initiatedDate: "2026-11-18",
-      returnReason: "Size too small / tight fit",
-      returnStatus: "in_transit",
-      reverseShippingFee: 110,
-      claimStatus: "not_required",
-      notes: "Customer ordered UK 9, requesting replacement or refund"
-    }
-  },
-  {
-    id: "ord-3",
-    orderId: "MEE-91048201",
-    date: "2026-11-15",
-    channel: "Meesho",
-    sku: "MSH-SLK-SAREE-RED",
-    title: "Traditional Kanjivaram Art Silk Saree with Blouse Piece",
-    quantity: 2,
-    orderValue: 1298,
-    customerState: "Uttar Pradesh",
-    status: "rto",
-    returnDetails: {
-      returnType: "rto",
-      initiatedDate: "2026-11-17",
-      returnReason: "Customer refused delivery at doorstep (COD)",
-      returnStatus: "received",
-      reverseShippingFee: 95,
-      claimStatus: "not_required",
-      notes: "COD order rejected at delivery attempt"
-    }
-  },
-  {
-    id: "ord-4",
-    orderId: "404-1029481-9920145",
-    date: "2026-11-14",
-    channel: "Amazon",
-    sku: "AMZ-SS-WAT-BTL-1L",
-    title: "Insulated Stainless Steel Water Bottle - 1000ml Matte",
-    quantity: 1,
-    orderValue: 499,
-    customerState: "Delhi",
-    status: "customer_return",
-    returnDetails: {
-      returnType: "customer_return",
-      initiatedDate: "2026-11-16",
-      returnReason: "Damaged / dented upon arrival",
-      returnStatus: "damaged",
-      reverseShippingFee: 85,
-      claimStatus: "pending",
-      claimAmount: 499,
-      notes: "Bottle arrived badly dented in transit. Filed Amazon SAFE-T claim."
-    }
-  },
-  {
-    id: "ord-5",
-    orderId: "OD99281740192837",
-    date: "2026-11-17",
-    channel: "Flipkart",
-    sku: "FK-WL-TWS-EAR-WHT",
-    title: "True Wireless Earbuds with ENC 30Hr Playtime - White",
-    quantity: 1,
-    orderValue: 1099,
-    customerState: "Gujarat",
-    status: "shipped"
-  },
-  {
-    id: "ord-6",
-    orderId: "MEE-84729103",
-    date: "2026-11-12",
-    channel: "Meesho",
-    sku: "MSH-SLK-SAREE-RED",
-    title: "Traditional Kanjivaram Art Silk Saree with Blouse Piece",
-    quantity: 1,
-    orderValue: 649,
-    customerState: "Rajasthan",
-    status: "customer_return",
-    returnDetails: {
-      returnType: "customer_return",
-      initiatedDate: "2026-11-14",
-      returnReason: "Color mismatch with product image",
-      returnStatus: "restocked",
-      reverseShippingFee: 75,
-      claimStatus: "not_required",
-      notes: "Item verified in good condition and returned to active stock."
-    }
-  },
-  {
-    id: "ord-7",
-    orderId: "402-9918274-1029384",
-    date: "2026-11-18",
-    channel: "Amazon",
-    sku: "AMZ-COT-SHT-BLU-M",
-    title: "Men Pure Cotton Regular Fit Shirt - Sky Blue (M)",
-    quantity: 2,
-    orderValue: 1798,
-    customerState: "Tamil Nadu",
-    status: "delivered"
-  }
-];
-
 export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "orders" }) => {
-  const storageKey = `sellora_orders_${session.businessName || "default"}`;
+  const businessName = session.businessName || "default";
 
-  const [orders, setOrders] = useState<OrderItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(storageKey);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch {
-      // fallback
-    }
-    return DEFAULT_SAMPLE_ORDERS;
-  });
+  const [orders, setOrders] = useState<OrderItem[]>(() =>
+    loadOrdersFromStorage(businessName)
+  );
 
   const [activeTab, setActiveTab] = useState<"orders" | "returns">(initialTab);
   const [searchQuery, setSearchQuery] = useState("");
+  const enabledChannels = ["Amazon", "Flipkart", "Meesho"].filter((ch) =>
+    (session.channels ?? ["Amazon", "Flipkart", "Meesho"]).includes(ch)
+  );
   const [channelFilter, setChannelFilter] = useState("All");
+  const effectiveChannelFilter =
+    channelFilter !== "All" && !enabledChannels.includes(channelFilter)
+      ? "All"
+      : channelFilter;
   const [orderStatusFilter, setOrderStatusFilter] = useState("All");
   const [returnStatusFilter, setReturnStatusFilter] = useState("All");
 
@@ -176,20 +56,21 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
 
   // Save to localStorage
   useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(orders));
-    } catch (e) {
-      console.error("Failed to save orders:", e);
-    }
-  }, [orders, storageKey]);
+    saveOrdersToStorage(orders, businessName);
+  }, [orders, businessName]);
 
-  // Calculations & KPIs
-  const totalOrders = orders.length;
-  const grossSales = orders
+  // Calculations & KPIs (scoped to enabled channels)
+  const enabledChannelOrders = orders.filter(
+    (o) =>
+      !["Amazon", "Flipkart", "Meesho"].includes(o.channel) ||
+      enabledChannels.includes(o.channel)
+  );
+  const totalOrders = enabledChannelOrders.length;
+  const grossSales = enabledChannelOrders
     .filter((o) => o.status !== "cancelled")
     .reduce((acc, curr) => acc + curr.orderValue, 0);
 
-  const returnsAndRTOList = orders.filter(
+  const returnsAndRTOList = enabledChannelOrders.filter(
     (o) => o.status === "customer_return" || o.status === "rto"
   );
   const totalReturnsCount = returnsAndRTOList.length;
@@ -209,6 +90,15 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
     .filter((o) => o.returnDetails?.claimStatus === "pending")
     .reduce((acc, curr) => acc + (curr.returnDetails?.claimAmount || curr.orderValue), 0);
 
+  const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
+    setOrders((prev) =>
+      prev.map((o) => (o.orderId === orderId ? { ...o, status: newStatus } : o))
+    );
+    if (shouldAutoDeleteVideos(newStatus, undefined)) {
+      void deleteVideosForOrderApi(orderId, businessName);
+    }
+  };
+
   const updateReturnStatus = (orderId: string, newReturnStatus: ReturnStatus) => {
     setOrders((prev) =>
       prev.map((o) => {
@@ -224,6 +114,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
         return o;
       })
     );
+    if (shouldAutoDeleteVideos(undefined, newReturnStatus)) {
+      void deleteVideosForOrderApi(orderId, businessName);
+    }
   };
 
   const handleOpenClaimModal = (order: OrderItem) => {
@@ -376,7 +269,10 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
       o.customerState.toLowerCase().includes(searchQuery.toLowerCase());
 
     const matchesChannel =
-      channelFilter === "All" || o.channel === channelFilter;
+      effectiveChannelFilter === "All"
+        ? !["Amazon", "Flipkart", "Meesho"].includes(o.channel) ||
+          enabledChannels.includes(o.channel)
+        : o.channel === effectiveChannelFilter;
 
     if (activeTab === "returns") {
       const isReturn = o.status === "customer_return" || o.status === "rto";
@@ -437,7 +333,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
           <div>
             <div className="text-[10px] text-zinc-400 uppercase">In-Transit (Dispatched)</div>
             <div className="font-semibold text-zinc-800 mt-0.5">
-              {orders.filter((o) => o.status === "shipped").length} shipments
+              {enabledChannelOrders.filter((o) => o.status === "shipped").length} shipments
             </div>
           </div>
         </div>
@@ -446,7 +342,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
           <div className="border-r border-zinc-200/80 pr-2">
             <div className="text-[10px] text-zinc-400 uppercase">Total Returns Count</div>
             <div className="font-semibold text-zinc-900 mt-0.5">
-              {totalReturnsCount} Units <span className="text-[10px] text-zinc-400 font-normal">({orders.filter((o) => o.status === "rto").length} RTO)</span>
+              {totalReturnsCount} Units <span className="text-[10px] text-zinc-400 font-normal">({enabledChannelOrders.filter((o) => o.status === "rto").length} RTO)</span>
             </div>
           </div>
 
@@ -518,12 +414,12 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
 
           {/* Channel Filter */}
           <div className="flex items-center bg-zinc-100 p-0.5 rounded border border-zinc-200 text-xs">
-            {["All", "Amazon", "Flipkart", "Meesho"].map((ch) => (
+            {["All", ...enabledChannels].map((ch) => (
               <button
                 key={ch}
                 onClick={() => setChannelFilter(ch)}
                 className={`px-2 py-0.5 rounded text-[11px] font-medium transition ${
-                  channelFilter === ch
+                  effectiveChannelFilter === ch
                     ? "bg-white text-zinc-900 shadow-2xs font-semibold"
                     : "text-zinc-500 hover:text-zinc-800"
                 }`}
@@ -669,35 +565,67 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                       {/* Order Status */}
                       {activeTab === "orders" && (
                         <td className="py-1.5 px-3 text-center font-mono text-[10px]">
-                          {order.status === "delivered" && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
-                              <CheckCircle2 className="w-2.5 h-2.5" />
-                              Delivered
-                            </span>
-                          )}
-                          {order.status === "shipped" && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 font-medium">
-                              <Truck className="w-2.5 h-2.5" />
-                              Shipped
-                            </span>
-                          )}
-                          {order.status === "customer_return" && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
-                              <RotateCcw className="w-2.5 h-2.5" />
-                              Cust Return
-                            </span>
-                          )}
-                          {order.status === "rto" && (
-                            <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-medium">
-                              <AlertTriangle className="w-2.5 h-2.5" />
-                              Courier RTO
-                            </span>
-                          )}
-                          {order.status === "cancelled" && (
-                            <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-500 font-medium">
-                              Cancelled
-                            </span>
-                          )}
+                          <div className="inline-flex items-center justify-center gap-1">
+                            {order.status === "delivered" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+                                <CheckCircle2 className="w-2.5 h-2.5" />
+                                Delivered
+                              </span>
+                            )}
+                            {order.status === "shipped" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                                <Truck className="w-2.5 h-2.5" />
+                                Shipped
+                              </span>
+                            )}
+                            {order.status === "pending" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+                                Pending
+                              </span>
+                            )}
+                            {order.status === "customer_return" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+                                <RotateCcw className="w-2.5 h-2.5" />
+                                Cust Return
+                              </span>
+                            )}
+                            {order.status === "rto" && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-medium">
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                Courier RTO
+                              </span>
+                            )}
+                            {order.status === "cancelled" && (
+                              <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-500 font-medium">
+                                Cancelled
+                              </span>
+                            )}
+                            <div className="relative group/ordmenu inline-block text-left">
+                              <button className="p-0.5 rounded text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100">
+                                <ChevronDown className="w-3 h-3" />
+                              </button>
+                              <div className="hidden group-hover/ordmenu:block absolute right-0 mt-0.5 w-36 bg-white border border-zinc-200 rounded shadow-lg py-1 z-30 text-left text-xs font-sans">
+                                <button
+                                  onClick={() => updateOrderStatus(order.orderId, "pending")}
+                                  className="w-full px-2.5 py-1 hover:bg-zinc-50 text-zinc-700 text-left text-[11px]"
+                                >
+                                  Mark Pending
+                                </button>
+                                <button
+                                  onClick={() => updateOrderStatus(order.orderId, "shipped")}
+                                  className="w-full px-2.5 py-1 hover:bg-zinc-50 text-blue-700 text-left text-[11px]"
+                                >
+                                  Mark Shipped
+                                </button>
+                                <button
+                                  onClick={() => updateOrderStatus(order.orderId, "delivered")}
+                                  className="w-full px-2.5 py-1 hover:bg-zinc-50 text-emerald-700 text-left text-[11px]"
+                                >
+                                  Mark Delivered
+                                </button>
+                              </div>
+                            </div>
+                          </div>
                         </td>
                       )}
 
@@ -752,17 +680,41 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                                   Claim Filed
                                 </span>
                               )}
+                              {order.returnDetails?.returnStatus === "correct_return" && (
+                                <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+                                  Correct Return
+                                </span>
+                              )}
+                              {order.returnDetails?.returnStatus === "return_resolved" && (
+                                <span className="px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+                                  Return Resolved
+                                </span>
+                              )}
 
                               <div className="relative group/menu inline-block text-left">
                                 <button className="p-0.5 rounded text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100">
                                   <ChevronDown className="w-3 h-3" />
                                 </button>
-                                <div className="hidden group-hover/menu:block absolute right-0 mt-0.5 w-40 bg-white border border-zinc-200 rounded shadow-lg py-1 z-30 text-left text-xs font-sans">
+                                <div className="hidden group-hover/menu:block absolute right-0 mt-0.5 w-44 bg-white border border-zinc-200 rounded shadow-lg py-1 z-30 text-left text-xs font-sans">
                                   <button
                                     onClick={() => updateReturnStatus(order.orderId, "received")}
                                     className="w-full px-2.5 py-1 hover:bg-zinc-50 text-zinc-700 text-left text-[11px]"
                                   >
                                     Mark Received
+                                  </button>
+                                  <button
+                                    onClick={() => updateReturnStatus(order.orderId, "correct_return")}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-emerald-700 text-left text-[11px] flex items-center gap-1"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Correct Return</span>
+                                  </button>
+                                  <button
+                                    onClick={() => updateReturnStatus(order.orderId, "return_resolved")}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-emerald-700 text-left text-[11px] flex items-center gap-1"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Return Resolved</span>
                                   </button>
                                   <button
                                     onClick={() => updateReturnStatus(order.orderId, "restocked")}

@@ -187,6 +187,7 @@ const getPlatformBadgeClass = (platform: SettlementPlatform): string => {
 };
 
 export const SettlementsView: React.FC<SettlementsViewProps> = ({
+  session,
   refreshToken = 0,
   selectedChannel,
   onSelectChannel,
@@ -199,7 +200,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
   const [localPlatform, setLocalPlatform] = useState<PlatformFilter>("All Channels");
-  const [datePreset, setDatePreset] = useState<DatePreset>("all");
+  const [datePreset, setDatePreset] = useState<DatePreset>("this_month");
   const [customStartDate, setCustomStartDate] = useState<string>("2026-11-01");
   const [customEndDate, setCustomEndDate] = useState<string>(toIsoDate(new Date()));
   const [activeTab, setActiveTab] = useState<"payouts" | "orders">("payouts");
@@ -209,13 +210,33 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
   const [expandedDates, setExpandedDates] = useState<Record<string, boolean>>({});
   const [hoveredBarIdx, setHoveredBarIdx] = useState<number | null>(null);
 
-  const activePlatform: PlatformFilter =
+  const enabledChannels = useMemo<SettlementPlatform[]>(() => {
+    const list = session?.channels ?? ["Amazon", "Flipkart", "Meesho"];
+    return (["Meesho", "Amazon", "Flipkart"] as SettlementPlatform[]).filter((ch) =>
+      list.includes(ch)
+    );
+  }, [session?.channels]);
+
+  const visiblePlatforms = useMemo(
+    () =>
+      PLATFORMS.filter(
+        (p) => p.id === "All Channels" || enabledChannels.includes(p.id)
+      ),
+    [enabledChannels]
+  );
+
+  const rawActivePlatform: PlatformFilter =
     selectedChannel === "Meesho" ||
     selectedChannel === "Amazon" ||
     selectedChannel === "Flipkart" ||
     selectedChannel === "All Channels"
       ? selectedChannel
       : localPlatform;
+
+  const activePlatform: PlatformFilter =
+    rawActivePlatform !== "All Channels" && !enabledChannels.includes(rawActivePlatform)
+      ? "All Channels"
+      : rawActivePlatform;
 
   const setActivePlatform = (platform: PlatformFilter) => {
     setLocalPlatform(platform);
@@ -278,14 +299,17 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
     return getPresetBounds(datePreset);
   }, [datePreset, customStartDate, customEndDate]);
 
-  // Date-filtered payouts (across all platforms) for platform-wise breakdown
+  // Date-filtered payouts (across enabled platforms) for platform-wise breakdown
   const dateFilteredPayouts = useMemo(() => {
     if (!data) return [];
-    if (!activeDateBounds) return data.payouts;
-    return data.payouts.filter(
+    const channelFiltered = data.payouts.filter((p) =>
+      enabledChannels.includes(p.platform || "Meesho")
+    );
+    if (!activeDateBounds) return channelFiltered;
+    return channelFiltered.filter(
       (p) => p.date >= activeDateBounds.start && p.date <= activeDateBounds.end
     );
-  }, [data, activeDateBounds]);
+  }, [data, activeDateBounds, enabledChannels]);
 
   // Platform-wise breakdown (respecting active date filter)
   const platformBreakdown = useMemo(() => {
@@ -639,7 +663,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
             </button>
           )}
 
-          {onTriggerMeeshoSync && (
+          {onTriggerMeeshoSync && enabledChannels.includes("Meesho") && (
             <button
               onClick={onTriggerMeeshoSync}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition cursor-pointer"
@@ -655,7 +679,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
       <div className="bg-white border border-zinc-200/90 rounded-lg px-3 py-2 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 shadow-2xs">
         {/* Platform Selector Pills */}
         <div className="flex flex-wrap items-center gap-1.5">
-          {PLATFORMS.map((plat) => {
+          {visiblePlatforms.map((plat) => {
             const isSelected = activePlatform === plat.id;
             const platNet =
               plat.id === "All Channels"
@@ -748,9 +772,17 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
       )}
 
       {/* Platform-Wise Separation Cards (shown in All Platforms view) */}
-      {!error && activePlatform === "All Channels" && dateFilteredPayouts.length > 0 && (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          {(["Meesho", "Amazon", "Flipkart"] as SettlementPlatform[]).map((plat) => {
+      {!error && activePlatform === "All Channels" && dateFilteredPayouts.length > 0 && enabledChannels.length > 0 && (
+        <div
+          className={`grid gap-3 ${
+            enabledChannels.length === 1
+              ? "grid-cols-1"
+              : enabledChannels.length === 2
+              ? "grid-cols-1 md:grid-cols-2"
+              : "grid-cols-1 md:grid-cols-3"
+          }`}
+        >
+          {enabledChannels.map((plat) => {
             const stats = platformBreakdown[plat];
             const sharePct =
               allPlatformsTotalNet > 0
@@ -804,9 +836,13 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 : `No ${activePlatform} settlement data for this filter`}
             </h2>
             <p className="text-xs text-zinc-500 max-w-md mx-auto">
-              {activePlatform === "Meesho" || activePlatform === "All Channels"
+              {enabledChannels.length === 0
+                ? "All sales channels are currently disabled in Settings. Enable at least one channel under Settings → Channels to view settlements."
+                : activePlatform === "Meesho" || (activePlatform === "All Channels" && enabledChannels.includes("Meesho"))
                 ? "Try expanding the date filter to All Time, or run a Meesho Payments sync to capture new payouts."
-                : `${activePlatform} settlement ingestion is not connected yet. Switch to Meesho or All Platforms to view captured Meesho payouts.`}
+                : enabledChannels.includes("Meesho")
+                ? `${activePlatform} settlement ingestion is not connected yet. Switch to Meesho or All Platforms to view captured Meesho payouts.`
+                : `${activePlatform} settlement ingestion is not connected yet.`}
             </p>
           </div>
           <div className="flex items-center justify-center gap-2">
@@ -818,7 +854,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 Reset Date Filter
               </button>
             )}
-            {activePlatform !== "Meesho" && (
+            {activePlatform !== "Meesho" && enabledChannels.includes("Meesho") && (
               <button
                 onClick={() => setActivePlatform("Meesho")}
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-fuchsia-200 bg-fuchsia-50 hover:bg-fuchsia-100 text-fuchsia-700 text-xs font-semibold transition cursor-pointer"
@@ -826,7 +862,7 @@ export const SettlementsView: React.FC<SettlementsViewProps> = ({
                 View Meesho Settlements
               </button>
             )}
-            {onTriggerMeeshoSync && (activePlatform === "Meesho" || activePlatform === "All Channels") && (
+            {onTriggerMeeshoSync && enabledChannels.includes("Meesho") && (activePlatform === "Meesho" || activePlatform === "All Channels") && (
               <button
                 onClick={onTriggerMeeshoSync}
                 className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-fuchsia-600 hover:bg-fuchsia-700 text-white text-xs font-semibold transition cursor-pointer"

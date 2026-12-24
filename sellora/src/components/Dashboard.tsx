@@ -27,6 +27,7 @@ import {
   Plus,
   Eye,
   EyeOff,
+  Video,
 } from "lucide-react";
 import { WorkspaceSession } from "../types";
 import { InventoryView } from "./InventoryView";
@@ -34,6 +35,7 @@ import { OrdersView } from "./OrdersView";
 import { GstView } from "./GstView";
 import { SettingsView } from "./SettingsView";
 import { SettlementsView } from "./SettlementsView";
+import { PackagingView } from "./PackagingView";
 
 interface DashboardProps {
   session: WorkspaceSession;
@@ -677,6 +679,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   { id: "inventory", label: "Inventory", icon: Package, shortcut: "⌘2" },
                   { id: "orders", label: "Orders", icon: ShoppingBag, shortcut: "⌘3" },
                   { id: "returns", label: "Returns & RTO", icon: RotateCcw, badge: "4" },
+                  { id: "packaging", label: "Packaging", icon: Video, shortcut: "⌘5" },
                   { id: "settings", label: "Settings", icon: Settings, shortcut: "⌘," }
                 ].map((item) => {
                   const Icon = item.icon;
@@ -773,7 +776,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   Channels Filter
                 </div>
                 <div className="space-y-0.5 px-1">
-                  {["All Channels", "Amazon", "Flipkart", "Meesho"].map((ch) => {
+                  {[
+                    "All Channels",
+                    ...["Amazon", "Flipkart", "Meesho"].filter((ch) =>
+                      (currentSession.channels ?? ["Amazon", "Flipkart", "Meesho"]).includes(ch)
+                    ),
+                  ].map((ch) => {
                     const isSelected = selectedChannel === ch;
                     return (
                       <button
@@ -916,6 +924,8 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
               <OrdersView session={currentSession} initialTab="orders" />
             ) : activeNav === "returns" ? (
               <OrdersView session={currentSession} initialTab="returns" />
+            ) : activeNav === "packaging" ? (
+              <PackagingView session={currentSession} />
             ) : activeNav === "gst" ? (
               <GstView session={currentSession} />
             ) : activeNav === "settlements" ? (
@@ -939,6 +949,12 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                 onUpdateSession={(updated) => {
                   const oldKey = profileKey(currentSession);
                   setCurrentSession(updated);
+                  if (
+                    selectedChannel !== "All Channels" &&
+                    !(updated.channels ?? []).includes(selectedChannel)
+                  ) {
+                    setSelectedChannel("All Channels");
+                  }
                   setProfiles((prev) => {
                     const next = prev.map((p) => (profileKey(p) === oldKey ? updated : p));
                     try {

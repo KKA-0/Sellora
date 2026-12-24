@@ -39,7 +39,24 @@ export type ReturnStatus =
   | "damaged"
   | "claim_filed"
   | "claim_approved"
-  | "disputed";
+  | "disputed"
+  | "correct_return"
+  | "return_resolved";
+
+export type PackagingVideoType = "pack" | "return";
+
+export interface PackagingVideo {
+  id: string;
+  order_id: string;
+  business_name: string;
+  video_type: PackagingVideoType;
+  filename: string;
+  stored_filename: string;
+  content_type: string;
+  size_bytes: number;
+  notes?: string | null;
+  uploaded_at: string;
+}
 
 export interface ReturnDetails {
   returnType: "customer_return" | "rto";
