@@ -116,10 +116,24 @@ fn save_download_file(
     Ok(target_path.to_string_lossy().to_string())
 }
 
+#[tauri::command]
+async fn pick_packaging_folder(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+
+    let folder = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().blocking_pick_folder()
+    })
+    .await
+    .map_err(|e| format!("Failed to open folder picker: {e}"))?;
+
+    Ok(folder.map(|p| p.to_string()))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(SidecarState(Mutex::new(None)))
         .setup(|app| {
             if let Some(child) = spawn_api_sidecar() {
@@ -136,7 +150,8 @@ pub fn run() {
             updater::get_app_version,
             updater::check_for_update,
             updater::download_and_install_update,
-            updater::exit_app
+            updater::exit_app,
+            pick_packaging_folder
         ])
         .build(tauri::generate_context!())
         .expect("error while building tauri application");

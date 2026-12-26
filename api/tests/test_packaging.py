@@ -321,3 +321,60 @@ def test_mobile_capture_session_page_and_upload(monkeypatch, tmp_path):
     assert del_sess.status_code == 200
     assert del_sess.json()["session"]["status"] == "cancelled"
 
+
+def test_custom_folder_and_order_id_subfolders(monkeypatch, tmp_path: Path):
+    custom_dir = tmp_path / "CustomPackagingVideos"
+    settings_file = tmp_path / "packaging_settings.json"
+    metadata_file = tmp_path / "packaging_videos.json"
+
+    monkeypatch.setattr(packaging_storage, "DEFAULT_SETTINGS_FILE", settings_file)
+    monkeypatch.setattr(packaging_storage, "DEFAULT_METADATA_FILE", metadata_file)
+
+    import routers.packaging as packaging_router
+
+    monkeypatch.setattr(
+        packaging_router,
+        "get_packaging_settings",
+        lambda: packaging_storage.get_packaging_settings(settings_file=settings_file),
+    )
+    monkeypatch.setattr(
+        packaging_router,
+        "set_packaging_videos_dir",
+        lambda d: packaging_storage.set_packaging_videos_dir(d, settings_file=settings_file),
+    )
+
+    client = TestClient(app)
+
+    # Set custom folder via API
+    put_resp = client.put("/api/packaging/settings", json={"videos_dir": str(custom_dir)})
+    assert put_resp.status_code == 200
+    assert put_resp.json()["videos_dir"] == str(custom_dir)
+    assert put_resp.json()["is_custom"] is True
+
+    # Save a video using resolved settings (without passing videos_dir explicitly)
+    rec = packaging_storage.save_video(
+        order_id="ORD-9988",
+        video_type="pack",
+        filename="clip.mp4",
+        content_type="video/mp4",
+        data_bytes=b"fake-mp4-bytes",
+        videos_dir=Path(
+            packaging_storage.get_packaging_settings(settings_file=settings_file)["videos_dir"]
+        ),
+        metadata_file=metadata_file,
+    )
+
+    expected_order_dir = custom_dir / "ORD-9988"
+    assert expected_order_dir.is_dir()
+    saved_file = Path(rec["stored_path"])
+    assert saved_file.parent == expected_order_dir
+    assert saved_file.exists()
+
+    # Deleting the video cleans up the empty order subfolder
+    deleted = packaging_storage.delete_video(
+        rec["id"], videos_dir=custom_dir, metadata_file=metadata_file
+    )
+    assert deleted is not None
+    assert not saved_file.exists()
+    assert not expected_order_dir.exists()
+

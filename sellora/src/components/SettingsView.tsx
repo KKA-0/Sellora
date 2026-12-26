@@ -1,4 +1,5 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
 import {
   Store,
   Layers,
@@ -22,8 +23,12 @@ import {
   CheckCircle2,
   Sparkles,
   Power,
+  Video,
+  FolderOpen,
+  RotateCcw,
 } from "lucide-react";
 import { WorkspaceSession } from "../types";
+import { API_BASE } from "../utils/ordersStorage";
 import { formatBytes, useAppUpdater } from "../utils/updater";
 
 interface SettingsViewProps {
@@ -38,6 +43,7 @@ type SettingsSection =
   | "tax"
   | "notifications"
   | "appearance"
+  | "packaging"
   | "updates"
   | "data";
 
@@ -47,6 +53,7 @@ const SECTIONS: { id: SettingsSection; label: string; icon: React.ElementType; d
   { id: "tax",           label: "Tax & GST",     icon: Receipt,     desc: "GSTIN, filing period defaults"     },
   { id: "notifications", label: "Notifications", icon: Bell,        desc: "Reminders & alerts"                },
   { id: "appearance",    label: "Appearance",    icon: Palette,     desc: "Theme, density, font"              },
+  { id: "packaging",     label: "Packaging",     icon: Video,       desc: "Video save folder"                 },
   { id: "updates",       label: "Updates",       icon: Download,    desc: "Check & install releases"          },
   { id: "data",          label: "Data & Storage",icon: Database,    desc: "Backup, reset, export"             },
 ];
@@ -117,6 +124,83 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [theme,         setTheme]         = useState<"light" | "dark" | "system">("light");
   const [compactMode,   setCompactMode]   = useState(false);
   const [sidebarLabels, setSidebarLabels] = useState(true);
+
+  // ── Packaging Videos Folder ─────────────────────────────────────
+  const [packagingDir, setPackagingDir] = useState<string>("");
+  const [packagingDefaultDir, setPackagingDefaultDir] = useState<string>("");
+  const [packagingIsCustom, setPackagingIsCustom] = useState<boolean>(false);
+  const [packagingLoading, setPackagingLoading] = useState<boolean>(false);
+  const [packagingSaving, setPackagingSaving] = useState<boolean>(false);
+  const [packagingMessage, setPackagingMessage] = useState<string | null>(null);
+  const [packagingError, setPackagingError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setPackagingLoading(true);
+    fetch(`${API_BASE}/api/packaging/settings`)
+      .then((res) => (res.ok ? res.json() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((data: { videos_dir?: string; default_dir?: string; is_custom?: boolean }) => {
+        if (!active) return;
+        setPackagingDir(data.videos_dir || "");
+        setPackagingDefaultDir(data.default_dir || "");
+        setPackagingIsCustom(Boolean(data.is_custom));
+      })
+      .catch(() => {
+        // ignore initial fetch errors
+      })
+      .finally(() => {
+        if (active) setPackagingLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const savePackagingFolder = async (nextDir: string | null) => {
+    setPackagingSaving(true);
+    setPackagingError(null);
+    setPackagingMessage(null);
+    try {
+      const res = await fetch(`${API_BASE}/api/packaging/settings`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ videos_dir: nextDir }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.detail || "Failed to update packaging folder");
+      }
+      setPackagingDir(data.videos_dir || "");
+      setPackagingDefaultDir(data.default_dir || "");
+      setPackagingIsCustom(Boolean(data.is_custom));
+      setPackagingMessage(
+        data.is_custom
+          ? "Packaging video folder updated."
+          : "Reset to default packaging folder."
+      );
+    } catch (err) {
+      setPackagingError(
+        err instanceof Error ? err.message : "Could not save packaging folder"
+      );
+    } finally {
+      setPackagingSaving(false);
+    }
+  };
+
+  const handleBrowsePackagingFolder = async () => {
+    if (!isTauri()) return;
+    try {
+      const picked = await invoke<string | null>("pick_packaging_folder");
+      if (picked) {
+        setPackagingDir(picked);
+        await savePackagingFolder(picked);
+      }
+    } catch (err) {
+      setPackagingError(
+        err instanceof Error ? err.message : "Could not open folder picker"
+      );
+    }
+  };
 
   // ── Save handler ─────────────────────────────────────────────────
   const handleSave = () => {
@@ -673,6 +757,99 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             )}
           </div>
         );
+
+      /* ── PACKAGING ─────────────────────────────────────────────── */
+      case "packaging":
+        return (
+          <div className="space-y-5">
+            <SectionHeader
+              icon={Video}
+              title="Packaging Videos"
+              desc="Choose where packaging and return videos are saved. Each order gets its own subfolder named by Order ID."
+            />
+
+            <Field
+              label="Videos Save Folder"
+              hint={packagingIsCustom ? "Custom folder" : "Default folder"}
+            >
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={packagingDir}
+                  onChange={(e) => setPackagingDir(e.target.value)}
+                  disabled={packagingLoading || packagingSaving}
+                  placeholder={packagingDefaultDir || "~/.sellora/data/packaging_videos"}
+                  className={`${INPUT} font-mono`}
+                />
+                {isTauri() && (
+                  <button
+                    type="button"
+                    disabled={packagingLoading || packagingSaving}
+                    onClick={() => void handleBrowsePackagingFolder()}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-xs font-medium text-zinc-700 shrink-0 transition"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" />
+                    Choose Folder
+                  </button>
+                )}
+              </div>
+            </Field>
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={packagingLoading || packagingSaving || !packagingDir.trim()}
+                onClick={() => void savePackagingFolder(packagingDir)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-zinc-900 hover:bg-zinc-800 disabled:opacity-50 text-white text-xs font-medium transition"
+              >
+                {packagingSaving ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Save className="w-3.5 h-3.5" />
+                )}
+                Save Folder
+              </button>
+
+              {packagingIsCustom && (
+                <button
+                  type="button"
+                  disabled={packagingLoading || packagingSaving}
+                  onClick={() => void savePackagingFolder(null)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded border border-zinc-200 bg-white hover:bg-zinc-50 disabled:opacity-50 text-xs font-medium text-zinc-700 transition"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  Reset to Default
+                </button>
+              )}
+            </div>
+
+            {packagingMessage && (
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs text-emerald-800 flex items-center gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span>{packagingMessage}</span>
+              </div>
+            )}
+
+            {packagingError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                {packagingError}
+              </div>
+            )}
+
+            <div className="rounded-lg border border-zinc-200 bg-zinc-50/70 p-3.5 text-[11px] text-zinc-600 space-y-1.5">
+              <div className="font-medium text-zinc-800 flex items-center gap-1.5">
+                <Info className="w-3.5 h-3.5 text-zinc-500" />
+                Folder structure
+              </div>
+              <p>
+                Every recorded or uploaded video is automatically placed inside a subfolder named after its Order ID:
+              </p>
+              <div className="font-mono text-[10px] text-zinc-700 bg-white border border-zinc-200 rounded px-2.5 py-1.5 break-all">
+                {(packagingDir || packagingDefaultDir || "~/.sellora/data/packaging_videos").replace(/\/+$/, "")}/&lt;ORDER_ID&gt;/video.mp4
+              </div>
+            </div>
+          </div>
+        );
     }
   };
 
@@ -718,8 +895,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {renderSection()}
         </div>
 
-        {/* Footer save bar — not shown for Data or Updates section */}
-        {activeSection !== "data" && activeSection !== "updates" && (
+        {/* Footer save bar — not shown for Data, Updates, or Packaging section */}
+        {activeSection !== "data" && activeSection !== "updates" && activeSection !== "packaging" && (
           <div className="border-t border-zinc-200/80 px-6 py-2.5 flex items-center justify-between bg-zinc-50/60 shrink-0">
             <span className="text-[11px] text-zinc-400 font-mono">
               {saved ? "✓ Saved to local storage" : "Unsaved changes will persist this session"}

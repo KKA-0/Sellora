@@ -20,10 +20,12 @@ from mobile_capture import (
 from packaging_storage import (
     delete_video,
     delete_videos_for_order,
+    get_packaging_settings,
     get_video_by_id,
     list_videos,
     reconcile_orders_cleanup,
     save_video,
+    set_packaging_videos_dir,
 )
 
 router = APIRouter(prefix="/api/packaging", tags=["packaging"])
@@ -60,6 +62,28 @@ class RecordSessionTargetRequest(BaseModel):
 
 class RecordSessionCommandRequest(BaseModel):
     action: Literal["start", "stop", "idle"]
+
+
+class PackagingSettingsRequest(BaseModel):
+    videos_dir: str | None = None
+
+
+@router.get("/settings")
+def read_packaging_settings():
+    """Return the configured packaging video storage folder."""
+    return get_packaging_settings()
+
+
+@router.put("/settings")
+def update_packaging_settings(payload: PackagingSettingsRequest):
+    """Update or reset the packaging video storage folder."""
+    try:
+        return set_packaging_videos_dir(payload.videos_dir)
+    except OSError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Could not use selected folder: {exc}",
+        ) from exc
 
 
 @router.get("/videos")
