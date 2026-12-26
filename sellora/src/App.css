@@ -40,3 +40,29 @@
     -webkit-app-region: no-drag;
   }
 }
+
+@keyframes sellora-float {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes sellora-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(200%);
+  }
+}
+
+.animate-sellora-float {
+  animation: sellora-float 2.8s ease-in-out infinite;
+}
+
+.animate-sellora-shimmer {
+  animation: sellora-shimmer 1.6s ease-in-out infinite;
+}

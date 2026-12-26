@@ -7,8 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tauri::{AppHandle, Emitter, Manager};
 
-const GITHUB_LATEST_RELEASE_URL: &str =
-    "https://api.github.com/repos/KKA-0/Sellora/releases/latest";
+const GITHUB_RELEASES_URL: &str =
+    "https://api.github.com/repos/KKA-0/Sellora/releases?per_page=10";
 
 #[derive(Debug, Deserialize)]
 struct GitHubAsset {
@@ -90,17 +90,21 @@ fn select_platform_asset(assets: &[GitHubAsset]) -> Option<&GitHubAsset> {
                 let n = a.name.to_lowercase();
                 n.ends_with(".dmg") && matches_arch(&n)
             })
-            .or_else(|| assets.iter().find(|a| a.name.to_lowercase().ends_with(".dmg")))
+            .or_else(|| {
+                assets.iter().find(|a| {
+                    let n = a.name.to_lowercase();
+                    n.ends_with(".dmg")
+                        && !n.contains("aarch64")
+                        && !n.contains("arm64")
+                        && !n.contains("x86_64")
+                        && !n.contains("x64")
+                })
+            })
             .or_else(|| {
                 assets.iter().find(|a| {
                     let n = a.name.to_lowercase();
                     n.ends_with(".app.tar.gz") && matches_arch(&n)
                 })
-            })
-            .or_else(|| {
-                assets
-                    .iter()
-                    .find(|a| a.name.to_lowercase().ends_with(".app.tar.gz"))
             }),
         "windows" => assets
             .iter()
@@ -165,6 +169,38 @@ fn unique_path(dir: &Path, filename: &str) -> PathBuf {
     candidate
 }
 
+fn is_trusted_download_url(url: &str) -> bool {
+    url.starts_with("https://github.com/KKA-0/Sellora/")
+        || url.starts_with("https://objects.githubusercontent.com/")
+        || url.starts_with("https://release-assets.githubusercontent.com/")
+}
+
+fn pick_best_release(releases: &[GitHubRelease]) -> Option<(&GitHubRelease, Version, &GitHubAsset)> {
+    let mut best: Option<(&GitHubRelease, Version, &GitHubAsset)> = None;
+
+    for release in releases {
+        if release.draft.unwrap_or(false) || release.prerelease.unwrap_or(false) {
+            continue;
+        }
+        let Ok(ver) = parse_version(&release.tag_name) else {
+            continue;
+        };
+        let Some(asset) = select_platform_asset(&release.assets) else {
+            continue;
+        };
+
+        let is_newer = match &best {
+            Some((_, best_ver, _)) => ver > *best_ver,
+            None => true,
+        };
+        if is_newer {
+            best = Some((release, ver, asset));
+        }
+    }
+
+    best
+}
+
 #[tauri::command]
 pub fn get_app_version(app: AppHandle) -> String {
     app.package_info().version.to_string()
@@ -181,7 +217,7 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         .map_err(|e| format!("Failed to initialize HTTP client: {e}"))?;
 
     let response = client
-        .get(GITHUB_LATEST_RELEASE_URL)
+        .get(GITHUB_RELEASES_URL)
         .header("User-Agent", format!("Sellora-Updater/{current_ver_str}"))
         .header("Accept", "application/vnd.github+json")
         .send()
@@ -198,30 +234,28 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         return Err(format!("GitHub API error ({status}): {text}"));
     }
 
-    let release: GitHubRelease = response
+    let releases: Vec<GitHubRelease> = response
         .json()
         .await
-        .map_err(|e| format!("Failed to parse GitHub release response: {e}"))?;
+        .map_err(|e| format!("Failed to parse GitHub releases response: {e}"))?;
 
-    if release.draft.unwrap_or(false) || release.prerelease.unwrap_or(false) {
+    let Some((release, latest_ver, selected_asset)) = pick_best_release(&releases) else {
         return Ok(UpdateCheckResult {
             update_available: false,
             current_version: current_ver_str.clone(),
             latest_version: current_ver_str,
-            release_name: release.name.unwrap_or_default(),
-            release_notes: release.body.unwrap_or_default(),
-            release_url: release.html_url,
-            published_at: release.published_at,
+            release_name: String::new(),
+            release_notes: String::new(),
+            release_url: "https://github.com/KKA-0/Sellora/releases".to_string(),
+            published_at: None,
             asset_name: None,
             asset_size: None,
             download_url: None,
             platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
         });
-    }
+    };
 
-    let latest_ver = parse_version(&release.tag_name)?;
     let update_available = latest_ver > current_ver;
-    let selected_asset = select_platform_asset(&release.assets);
 
     Ok(UpdateCheckResult {
         update_available,
@@ -229,14 +263,15 @@ pub async fn check_for_update(app: AppHandle) -> Result<UpdateCheckResult, Strin
         latest_version: latest_ver.to_string(),
         release_name: release
             .name
+            .clone()
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| release.tag_name.clone()),
-        release_notes: release.body.unwrap_or_default(),
-        release_url: release.html_url,
-        published_at: release.published_at,
-        asset_name: selected_asset.map(|a| a.name.clone()),
-        asset_size: selected_asset.map(|a| a.size),
-        download_url: selected_asset.map(|a| a.browser_download_url.clone()),
+        release_notes: release.body.clone().unwrap_or_default(),
+        release_url: release.html_url.clone(),
+        published_at: release.published_at.clone(),
+        asset_name: Some(selected_asset.name.clone()),
+        asset_size: Some(selected_asset.size),
+        download_url: Some(selected_asset.browser_download_url.clone()),
         platform: format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH),
     })
 }
@@ -247,11 +282,7 @@ pub async fn download_and_install_update(
     download_url: String,
     asset_name: String,
 ) -> Result<InstallResult, String> {
-    let allowed_prefix = download_url.starts_with("https://github.com/KKA-0/Sellora/")
-        || download_url.starts_with("https://objects.githubusercontent.com/")
-        || download_url.starts_with("https://release-assets.githubusercontent.com/");
-
-    if !allowed_prefix {
+    if !is_trusted_download_url(&download_url) {
         return Err("Blocked untrusted download URL.".to_string());
     }
 
@@ -404,4 +435,74 @@ pub async fn download_and_install_update(
 #[tauri::command]
 pub fn exit_app(app: AppHandle) {
     app.exit(0);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_asset(name: &str) -> GitHubAsset {
+        GitHubAsset {
+            name: name.to_string(),
+            browser_download_url: format!(
+                "https://github.com/KKA-0/Sellora/releases/download/v0.2.0/{name}"
+            ),
+            size: 1024,
+        }
+    }
+
+    fn make_release(
+        tag: &str,
+        draft: bool,
+        prerelease: bool,
+        asset_names: &[&str],
+    ) -> GitHubRelease {
+        GitHubRelease {
+            tag_name: tag.to_string(),
+            name: Some(format!("Sellora {tag}")),
+            body: Some("Release notes".to_string()),
+            html_url: format!("https://github.com/KKA-0/Sellora/releases/tag/{tag}"),
+            published_at: None,
+            draft: Some(draft),
+            prerelease: Some(prerelease),
+            assets: asset_names.iter().map(|n| make_asset(n)).collect(),
+        }
+    }
+
+    #[test]
+    fn parses_versions_with_and_without_v_prefix() {
+        assert_eq!(parse_version("v0.2.0").unwrap(), Version::new(0, 2, 0));
+        assert_eq!(parse_version("V1.2.3").unwrap(), Version::new(1, 2, 3));
+        assert_eq!(parse_version("0.1.0").unwrap(), Version::new(0, 1, 0));
+        assert!(parse_version("not-a-version").is_err());
+    }
+
+    #[test]
+    fn validates_trusted_download_urls() {
+        assert!(is_trusted_download_url(
+            "https://github.com/KKA-0/Sellora/releases/download/v0.2.0/Sellora.dmg"
+        ));
+        assert!(is_trusted_download_url(
+            "https://objects.githubusercontent.com/github-production-release-asset/123"
+        ));
+        assert!(!is_trusted_download_url("https://evil.example.com/Sellora.dmg"));
+        assert!(!is_trusted_download_url("http://github.com/KKA-0/Sellora/file.dmg"));
+    }
+
+    #[test]
+    fn skips_draft_prerelease_and_assetless_releases() {
+        let releases = vec![
+            make_release("v0.3.0", true, false, &["Sellora_0.3.0_aarch64.dmg", "Sellora_0.3.0_x64-setup.exe"]),
+            make_release("v0.2.5", false, true, &["Sellora_0.2.5_aarch64.dmg", "Sellora_0.2.5_x64-setup.exe"]),
+            make_release("v0.2.1", false, false, &[]),
+            make_release("v0.2.0", false, false, &["Sellora_0.2.0_aarch64.dmg", "Sellora_0.2.0_x64-setup.exe"]),
+        ];
+
+        let picked = pick_best_release(&releases);
+        if cfg!(any(target_os = "macos", target_os = "windows")) {
+            let (rel, ver, _) = picked.expect("should pick v0.2.0 with matching asset");
+            assert_eq!(rel.tag_name, "v0.2.0");
+            assert_eq!(ver, Version::new(0, 2, 0));
+        }
+    }
 }

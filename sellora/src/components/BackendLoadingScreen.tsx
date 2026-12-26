@@ -1,6 +1,5 @@
-import React from "react";
-import { Loader2, RefreshCw, Server } from "lucide-react";
-import { API_BASE } from "../utils/ordersStorage";
+import React, { useEffect, useMemo, useState } from "react";
+import { RefreshCw, Sparkles } from "lucide-react";
 
 interface BackendLoadingScreenProps {
   attempt: number;
@@ -9,90 +8,115 @@ interface BackendLoadingScreenProps {
   onRetry: () => void;
 }
 
+const LAUNCH_STEPS = [
+  { threshold: 0, label: "Starting Sellora..." },
+  { threshold: 25, label: "Initializing local workspace..." },
+  { threshold: 55, label: "Loading your business tools..." },
+  { threshold: 80, label: "Almost ready..." },
+];
+
 export const BackendLoadingScreen: React.FC<BackendLoadingScreenProps> = ({
   attempt,
   isChecking,
-  lastError,
   onRetry,
 }) => {
-  const isInitialCheck = attempt <= 2;
+  const [progress, setProgress] = useState<number>(8);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setProgress((prev) => {
+        if (prev >= 94) return prev;
+        // Smoothly ease toward 94% so the bar always feels alive
+        const remaining = 94 - prev;
+        const step = Math.max(0.4, remaining * 0.08);
+        return Math.min(94, Number((prev + step).toFixed(1)));
+      });
+    }, 180);
+
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const stageLabel = useMemo(() => {
+    if (attempt >= 8) {
+      return "Still preparing your workspace...";
+    }
+    let current = LAUNCH_STEPS[0].label;
+    for (const step of LAUNCH_STEPS) {
+      if (progress >= step.threshold) {
+        current = step.label;
+      }
+    }
+    return current;
+  }, [attempt, progress]);
+
+  const roundedProgress = Math.round(progress);
+  const showSlowLaunchAction = attempt >= 8;
 
   return (
-    <div className="h-screen w-screen bg-zinc-100/90 text-zinc-900 flex flex-col justify-center items-center p-6 select-none overflow-hidden font-sans">
-      <div className="w-full max-w-[460px] bg-white border border-zinc-200/90 rounded-xl shadow-xl shadow-zinc-900/5 flex flex-col overflow-hidden">
-        {/* Title Bar */}
-        <div className="h-9 bg-zinc-50 border-b border-zinc-200 px-4 flex items-center justify-between">
-          <div className="flex items-center gap-2 text-xs font-semibold text-zinc-700">
-            <Server className="w-3.5 h-3.5 text-zinc-500" />
-            <span>Sellora</span>
-          </div>
-          <div className="flex items-center gap-1.5 text-[11px] font-mono text-zinc-500">
-            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 animate-pulse" />
-            <span>Port 8000</span>
+    <div className="relative h-screen w-screen bg-gradient-to-b from-zinc-50 via-white to-zinc-100 text-zinc-900 flex flex-col justify-center items-center p-6 select-none overflow-hidden font-sans">
+      {/* Subtle ambient background glow */}
+      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+        <div className="w-[420px] h-[420px] rounded-full bg-zinc-200/40 blur-3xl animate-pulse" />
+      </div>
+
+      <div className="relative w-full max-w-[380px] flex flex-col items-center text-center">
+        {/* Animated Brand Mark */}
+        <div className="relative mb-6 flex items-center justify-center">
+          <div
+            className="absolute w-20 h-20 rounded-2xl bg-zinc-900/5 animate-ping"
+            style={{ animationDuration: "2.4s" }}
+          />
+          <div className="absolute w-18 h-18 rounded-2xl border border-zinc-200/80 animate-pulse" />
+          <div className="animate-sellora-float relative w-16 h-16 rounded-2xl bg-zinc-900 text-white shadow-xl shadow-zinc-900/15 flex items-center justify-center">
+            <span className="text-2xl font-bold tracking-tight">S</span>
+            <Sparkles className="w-3.5 h-3.5 text-emerald-400 absolute -top-1 -right-1 drop-shadow" />
           </div>
         </div>
 
-        {/* Main Content */}
-        <div className="p-6 flex flex-col items-center text-center">
-          <div className="w-12 h-12 rounded-xl bg-zinc-100 border border-zinc-200/80 flex items-center justify-center mb-4">
-            <Loader2 className="w-6 h-6 text-zinc-700 animate-spin" />
+        {/* Title & Subtitle */}
+        <h1 className="text-lg font-semibold text-zinc-900 tracking-tight">
+          Launching Sellora
+        </h1>
+        <p className="mt-1.5 text-xs text-zinc-500 h-4 transition-opacity duration-300">
+          {stageLabel}
+        </p>
+
+        {/* Progress Bar */}
+        <div className="w-full mt-6 space-y-2">
+          <div className="relative w-full h-2 rounded-full bg-zinc-200/80 overflow-hidden shadow-inner">
+            <div
+              className="relative h-full rounded-full bg-zinc-900 transition-all duration-300 ease-out overflow-hidden"
+              style={{ width: `${progress}%` }}
+            >
+              <div className="animate-sellora-shimmer absolute inset-y-0 w-1/2 bg-gradient-to-r from-transparent via-white/30 to-transparent" />
+            </div>
           </div>
 
-          <h1 className="text-base font-semibold text-zinc-900 tracking-tight">
-            {isInitialCheck
-              ? "Starting Backend API..."
-              : "Backend API Is Not Ready Yet"}
-          </h1>
-          <p className="mt-1.5 text-xs text-zinc-500 leading-relaxed max-w-[340px]">
-            Waiting for the local Sellora API server to finish starting up before
-            loading your workspace.
-          </p>
-
-          {/* Connection Details */}
-          <div className="w-full mt-5 bg-zinc-50 border border-zinc-200/80 rounded-lg p-3 text-left font-mono text-[11px] space-y-1.5">
-            <div className="flex items-center justify-between text-zinc-600">
-              <span>Endpoint</span>
-              <span className="text-zinc-800">{API_BASE}/health</span>
-            </div>
-            <div className="flex items-center justify-between text-zinc-600">
-              <span>Status</span>
-              <span className="text-amber-700">
-                {isChecking
-                  ? "Checking health..."
-                  : "Waiting for response..."}
-              </span>
-            </div>
-            {attempt > 0 && (
-              <div className="flex items-center justify-between text-zinc-500">
-                <span>Attempts</span>
-                <span>#{attempt}</span>
-              </div>
-            )}
-            {lastError && !isInitialCheck && (
-              <div className="pt-1.5 border-t border-zinc-200/80 text-[10px] text-zinc-500 truncate">
-                {lastError}
-              </div>
-            )}
+          <div className="flex items-center justify-between text-[11px] text-zinc-400 font-mono">
+            <span>Preparing workspace</span>
+            <span>{roundedProgress}%</span>
           </div>
+        </div>
 
-          {/* Footer Actions */}
-          <div className="w-full mt-5 flex items-center justify-between">
+        {/* Quiet fallback action only if launch takes noticeably longer */}
+        {showSlowLaunchAction && (
+          <div className="mt-6 flex flex-col items-center gap-2">
             <span className="text-[11px] text-zinc-400">
-              Retrying automatically every 1.5s
+              Taking a little longer than usual
             </span>
             <button
               type="button"
               onClick={onRetry}
               disabled={isChecking}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border border-zinc-200 bg-white text-zinc-700 hover:bg-zinc-50 hover:text-zinc-900 disabled:opacity-50 transition-colors cursor-pointer shadow-2xs"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${isChecking ? "animate-spin" : ""}`}
               />
-              <span>Retry Now</span>
+              <span>Retry</span>
             </button>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );
