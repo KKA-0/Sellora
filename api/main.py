@@ -11,7 +11,7 @@ from routers.sync import router as sync_router
 
 app = FastAPI(
     title="Sellora API",
-    version="0.1.0",
+    version="0.1.4",
     description="Backend API for Sellora Multi-Channel E-Commerce & GST Engine",
 )
 
@@ -50,7 +50,7 @@ def health_check():
     return HealthResponse(
         status="healthy",
         app="Sellora API",
-        version="0.1.0",
+        version="0.1.4",
     )
 
 
@@ -59,7 +59,13 @@ def main():
 
     is_frozen = getattr(sys, "frozen", False)
     if is_frozen:
-        uvicorn.run(app, host="127.0.0.1", port=8000, log_level="info")
+        uvicorn.run(
+            app,
+            host="127.0.0.1",
+            port=8000,
+            log_level="warning",
+            access_log=False,
+        )
     else:
         uvicorn.run("main:app", host="127.0.0.1", port=8000, reload=True)
 

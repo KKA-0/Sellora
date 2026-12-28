@@ -146,33 +146,43 @@ export const UpdateBanner: React.FC = () => {
         {status === "installed" && installResult && (
           <div className="space-y-2.5">
             <div className="flex items-start gap-2 text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-lg p-2.5">
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              {installResult.action === "macos_auto_installing" ? (
+                <Loader2 className="w-4 h-4 shrink-0 mt-0.5 animate-spin" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
               <div className="space-y-1">
-                <div className="font-medium">Update ready</div>
+                <div className="font-medium">
+                  {installResult.action === "macos_auto_installing"
+                    ? "Applying update..."
+                    : "Update ready"}
+                </div>
                 <div className="text-[11px] text-emerald-700/90 leading-relaxed">
                   {installResult.message}
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-2">
-              {installResult.action === "installer_launched" && (
+            {installResult.action !== "macos_auto_installing" && (
+              <div className="flex items-center gap-2">
+                {installResult.action === "installer_launched" && (
+                  <button
+                    type="button"
+                    onClick={() => void quitApp()}
+                    className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition"
+                  >
+                    <Power className="w-3.5 h-3.5" />
+                    Quit Sellora to Install
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={() => void quitApp()}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-zinc-900 hover:bg-zinc-800 text-white text-xs font-medium transition"
+                  onClick={dismissBanner}
+                  className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition"
                 >
-                  <Power className="w-3.5 h-3.5" />
-                  Quit Sellora to Install
+                  Dismiss
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={dismissBanner}
-                className="px-3 py-1.5 rounded-lg border border-zinc-200 hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition"
-              >
-                Dismiss
-              </button>
-            </div>
+              </div>
+            )}
           </div>
         )}
 

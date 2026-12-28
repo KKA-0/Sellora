@@ -14,27 +14,51 @@ fn is_api_running() -> bool {
     TcpStream::connect_timeout(&addr, Duration::from_millis(150)).is_ok()
 }
 
-fn spawn_api_sidecar() -> Option<Child> {
+fn resolve_sidecar_path(app: &tauri::App, sidecar_name: &str) -> Option<PathBuf> {
+    if let Ok(resource_dir) = app.path().resource_dir() {
+        let bundled = resource_dir
+            .join("binaries")
+            .join("sellora-api")
+            .join(sidecar_name);
+        if bundled.exists() {
+            return Some(bundled);
+        }
+        let bundled_flat = resource_dir.join("sellora-api").join(sidecar_name);
+        if bundled_flat.exists() {
+            return Some(bundled_flat);
+        }
+    }
+
+    if let Ok(exe_path) = std::env::current_exe() {
+        if let Some(exe_dir) = exe_path.parent() {
+            let onedir_sibling = exe_dir.join("sellora-api").join(sidecar_name);
+            if onedir_sibling.exists() {
+                return Some(onedir_sibling);
+            }
+            let onefile_sibling = exe_dir.join(sidecar_name);
+            if onefile_sibling.exists() {
+                return Some(onefile_sibling);
+            }
+        }
+    }
+
+    None
+}
+
+fn spawn_api_sidecar(app: &tauri::App) -> Option<Child> {
     if is_api_running() {
         return None;
     }
-
-    let exe_path = std::env::current_exe().ok()?;
-    let exe_dir = exe_path.parent()?;
 
     #[cfg(target_os = "windows")]
     let sidecar_name = "sellora-api.exe";
     #[cfg(not(target_os = "windows"))]
     let sidecar_name = "sellora-api";
 
-    let sidecar_path = exe_dir.join(sidecar_name);
-    if !sidecar_path.exists() {
-        eprintln!(
-            "Sellora API sidecar not found at {}; skipping auto-launch.",
-            sidecar_path.display()
-        );
+    let Some(sidecar_path) = resolve_sidecar_path(app, sidecar_name) else {
+        eprintln!("Sellora API sidecar ({sidecar_name}) not found; skipping auto-launch.");
         return None;
-    }
+    };
 
     let mut cmd = Command::new(&sidecar_path);
     cmd.stdout(Stdio::null()).stderr(Stdio::null());
@@ -136,7 +160,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .manage(SidecarState(Mutex::new(None)))
         .setup(|app| {
-            if let Some(child) = spawn_api_sidecar() {
+            if let Some(child) = spawn_api_sidecar(app) {
                 let state = app.state::<SidecarState>();
                 if let Ok(mut guard) = state.0.lock() {
                     *guard = Some(child);

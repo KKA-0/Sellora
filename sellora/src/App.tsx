@@ -11,7 +11,7 @@ import "./App.css";
 type BackendStatus = "checking" | "ready" | "unavailable";
 
 const HEALTH_TIMEOUT_MS = 2500;
-const RETRY_INTERVAL_MS = 1500;
+const RETRY_INTERVAL_MS = 250;
 const READY_POLL_INTERVAL_MS = 10000;
 const MAX_CONSECUTIVE_FAILURES_WHEN_READY = 2;
 

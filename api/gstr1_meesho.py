@@ -3,13 +3,26 @@
 from __future__ import annotations
 
 import io
+import math
 import re
 import zipfile
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import pandas as pd
+if TYPE_CHECKING:
+    import pandas as pd
+
+_pd: Any = None
+
+
+def _pandas() -> Any:
+    global _pd
+    if _pd is None:
+        import pandas as pd
+
+        _pd = pd
+    return _pd
 
 from constants import (
     CODE_TO_STATE_NAME,
@@ -45,7 +58,7 @@ def _detect_columns(df: pd.DataFrame) -> dict[str, str | None]:
 
 def resolve_state_code(raw_state: Any) -> str | None:
     """Convert a state name or 2-digit code into a valid GST 2-digit state code."""
-    if raw_state is None or (isinstance(raw_state, float) and pd.isna(raw_state)):
+    if raw_state is None or (isinstance(raw_state, float) and math.isnan(raw_state)):
         return None
     text = str(raw_state).strip()
     if not text:
@@ -62,7 +75,7 @@ def resolve_state_code(raw_state: Any) -> str | None:
 
 
 def _to_float(val: Any, default: float = 0.0) -> float:
-    if val is None or (isinstance(val, float) and pd.isna(val)):
+    if val is None or (isinstance(val, float) and math.isnan(val)):
         return default
     if isinstance(val, (int, float)):
         return float(val)
@@ -78,7 +91,7 @@ def _to_int(val: Any, default: int = 0) -> int:
 
 def _clean_hsn_desc(raw_desc: Any, hsn_code: str) -> str:
     """Sanitize description to uppercase alphanumeric/spaces (max 30-50 chars for GSTN)."""
-    if raw_desc is not None and not (isinstance(raw_desc, float) and pd.isna(raw_desc)):
+    if raw_desc is not None and not (isinstance(raw_desc, float) and math.isnan(raw_desc)):
         cleaned = re.sub(r"[^A-Za-z0-9\s\-]", " ", str(raw_desc)).upper()
         cleaned = re.sub(r"\s+", " ", cleaned).strip()
         if cleaned:
@@ -88,6 +101,7 @@ def _clean_hsn_desc(raw_desc: Any, hsn_code: str) -> str:
 
 def _load_single_file(content: bytes, filename: str) -> list[tuple[str, str, pd.DataFrame]]:
     """Return list of (source_filename, sheet_name, DataFrame) from a single file."""
+    pd = _pandas()
     lower = filename.lower()
     buf = io.BytesIO(content)
     if lower.endswith(".csv"):
@@ -126,7 +140,7 @@ def _is_reverse_name(name: str) -> bool:
 
 
 def _is_return_row(status_val: Any) -> bool:
-    if status_val is None or (isinstance(status_val, float) and pd.isna(status_val)):
+    if status_val is None or (isinstance(status_val, float) and math.isnan(status_val)):
         return False
     lower = str(status_val).strip().lower()
     return any(k in lower for k in ("return", "reverse", "rto", "credit", "refund", "cancel"))
@@ -189,6 +203,7 @@ def _extract_items(
     sources: list[tuple[str, str, pd.DataFrame]],
     supplier_state: str,
 ) -> tuple[list[_LineItem], list[str]]:
+    pd = _pandas()
     items: list[_LineItem] = []
     warnings: list[str] = []
 

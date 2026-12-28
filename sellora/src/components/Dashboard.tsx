@@ -56,7 +56,7 @@ const MEESHO_SYNC_OPTIONS: { id: MeeshoSyncSection; label: string; description: 
 ];
 
 export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) => {
-  const { updateInfo } = useAppUpdater();
+  const { updateInfo, currentVersion } = useAppUpdater();
   const [currentSession, setCurrentSession] = useState<WorkspaceSession>(session);
   const [selectedChannel, setSelectedChannel] = useState<string>("All Channels");
   const [activeNav, setActiveNav] = useState<string>("overview");
@@ -1181,7 +1181,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
         <div className="flex items-center space-x-3">
           <span>Channel Sync: Active</span>
           <span className="text-zinc-300">|</span>
-          <span className="text-zinc-400">Sellora Native v0.1.0</span>
+          <span className="text-zinc-400">Sellora Native v{currentVersion}</span>
         </div>
       </footer>
 

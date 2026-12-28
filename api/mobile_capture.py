@@ -20,9 +20,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Literal
 
-import qrcode
-import qrcode.image.svg
-
 from packaging_storage import VideoType, save_video
 
 logger = logging.getLogger(__name__)
@@ -792,6 +789,9 @@ def ensure_mobile_capture_server(port: int = DEFAULT_CAPTURE_PORT) -> tuple[str,
 
 def _generate_qr_data_uri(url: str) -> str:
     """Generate a crisp SVG QR code data URI for the given URL."""
+    import qrcode
+    import qrcode.image.svg
+
     qr = qrcode.QRCode(border=2, box_size=8)
     qr.add_data(url)
     qr.make(fit=True)

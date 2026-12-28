@@ -13,12 +13,14 @@ import {
   Building2
 } from "lucide-react";
 import { WorkspaceSession } from "../types";
+import { useAppUpdater } from "../utils/updater";
 
 interface AuthGatewayProps {
   onStartSession: (session: WorkspaceSession) => void;
 }
 
 export const AuthGateway: React.FC<AuthGatewayProps> = ({ onStartSession }) => {
+  const { currentVersion } = useAppUpdater();
   const [activeTab, setActiveTab] = useState<"offline" | "cloud">("offline");
   const [cloudSubTab, setCloudSubTab] = useState<"signin" | "signup">("signin");
 
@@ -99,7 +101,7 @@ export const AuthGateway: React.FC<AuthGatewayProps> = ({ onStartSession }) => {
                 S
               </span>
               <span>Sellora Desktop</span>
-              <span className="text-[10px] text-zinc-400 font-normal">v0.1.0</span>
+              <span className="text-[10px] text-zinc-400 font-normal">v{currentVersion}</span>
             </div>
           </div>
 

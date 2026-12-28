@@ -90,7 +90,7 @@ export const UpdaterProvider: React.FC<{ children: React.ReactNode }> = ({
   const isDesktopApp = isTauri();
 
   const [status, setStatus] = useState<UpdateStatus>("idle");
-  const [currentVersion, setCurrentVersion] = useState<string>("0.1.0");
+  const [currentVersion, setCurrentVersion] = useState<string>("0.1.4");
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   const [installResult, setInstallResult] = useState<InstallResult | null>(null);
@@ -251,6 +251,12 @@ export const UpdaterProvider: React.FC<{ children: React.ReactNode }> = ({
       });
       setInstallResult(result);
       setStatus("installed");
+
+      if (result.action === "macos_auto_installing") {
+        window.setTimeout(() => {
+          void invoke("exit_app");
+        }, 600);
+      }
     } catch (err) {
       const message =
         err instanceof Error

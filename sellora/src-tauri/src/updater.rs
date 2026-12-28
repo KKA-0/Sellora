@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs::File;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use tauri::{AppHandle, Emitter, Manager};
 
 const GITHUB_RELEASES_URL: &str =
@@ -401,6 +401,16 @@ pub async fn download_and_install_update(
 
     #[cfg(target_os = "macos")]
     {
+        if lower_name.ends_with(".dmg") {
+            match install_macos_dmg_in_place(&target_path) {
+                Ok(result) => return Ok(result),
+                Err(err) => {
+                    eprintln!("In-place macOS update fallback to Finder open: {err}");
+                }
+            }
+        }
+
+        let _ = Command::new("xattr").args(["-cr", &target_str]).output();
         Command::new("open")
             .arg(&target_path)
             .spawn()
@@ -430,6 +440,174 @@ pub async fn download_and_install_update(
             message: "Update downloaded to your Downloads folder.".to_string(),
         });
     }
+}
+
+#[cfg(target_os = "macos")]
+fn shell_quote(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+#[cfg(target_os = "macos")]
+fn resolve_macos_target_app() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(contents_dir) = exe.parent().and_then(|p| p.parent()) {
+            if let Some(app_bundle) = contents_dir.parent() {
+                let is_app = app_bundle
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("app"))
+                    .unwrap_or(false);
+                let in_volumes = app_bundle.to_string_lossy().starts_with("/Volumes/");
+                if is_app && !in_volumes {
+                    return app_bundle.to_path_buf();
+                }
+            }
+        }
+    }
+    PathBuf::from("/Applications/Sellora.app")
+}
+
+#[cfg(target_os = "macos")]
+fn is_dir_writable(dir: &Path) -> bool {
+    let probe = dir.join(format!(".sellora_write_probe_{}", std::process::id()));
+    if File::create(&probe).is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        true
+    } else {
+        false
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn install_macos_dmg_in_place(dmg_path: &Path) -> Result<InstallResult, String> {
+    let target_app = resolve_macos_target_app();
+    let target_parent = target_app
+        .parent()
+        .ok_or_else(|| "Could not determine Applications directory".to_string())?;
+
+    if !is_dir_writable(target_parent) {
+        return Err(format!(
+            "No write permission to {}",
+            target_parent.display()
+        ));
+    }
+
+    let pid = std::process::id();
+    let mount_dir = std::env::temp_dir().join(format!("sellora_update_mount_{pid}"));
+    if mount_dir.exists() {
+        let _ = std::fs::remove_dir_all(&mount_dir);
+    }
+    std::fs::create_dir_all(&mount_dir)
+        .map_err(|e| format!("Failed to create mount point: {e}"))?;
+
+    let _ = Command::new("xattr")
+        .args(["-cr", &dmg_path.to_string_lossy()])
+        .output();
+
+    let attach_out = Command::new("hdiutil")
+        .args([
+            "attach",
+            "-nobrowse",
+            "-readonly",
+            "-mountpoint",
+            &mount_dir.to_string_lossy(),
+            &dmg_path.to_string_lossy(),
+        ])
+        .output()
+        .map_err(|e| format!("Failed to run hdiutil: {e}"))?;
+
+    if !attach_out.status.success() {
+        let _ = std::fs::remove_dir_all(&mount_dir);
+        let stderr = String::from_utf8_lossy(&attach_out.stderr);
+        return Err(format!("Failed to mount DMG: {stderr}"));
+    }
+
+    let preferred_app = mount_dir.join("Sellora.app");
+    let source_app = if preferred_app.is_dir() {
+        preferred_app
+    } else {
+        std::fs::read_dir(&mount_dir)
+            .ok()
+            .and_then(|entries| {
+                entries.flatten().map(|e| e.path()).find(|p| {
+                    p.is_dir()
+                        && p.extension()
+                            .and_then(|ext| ext.to_str())
+                            .map(|ext| ext.eq_ignore_ascii_case("app"))
+                            .unwrap_or(false)
+                })
+            })
+            .ok_or_else(|| {
+                let _ = Command::new("hdiutil")
+                    .args(["detach", &mount_dir.to_string_lossy(), "-force"])
+                    .output();
+                let _ = std::fs::remove_dir_all(&mount_dir);
+                "No .app bundle found inside DMG".to_string()
+            })?
+    };
+
+    let backup_app = target_parent.join(format!(".Sellora.app.backup.{pid}"));
+    let script_path = std::env::temp_dir().join(format!("sellora_apply_update_{pid}.sh"));
+
+    let script = format!(
+        r#"#!/bin/sh
+PID={pid}
+SOURCE_APP={source_app}
+TARGET_APP={target_app}
+BACKUP_APP={backup_app}
+MOUNT_DIR={mount_dir}
+DMG_PATH={dmg_path}
+
+while kill -0 "$PID" 2>/dev/null; do
+  sleep 0.2
+done
+
+rm -rf "$BACKUP_APP"
+if [ -d "$TARGET_APP" ]; then
+  mv "$TARGET_APP" "$BACKUP_APP" || true
+fi
+
+if ditto "$SOURCE_APP" "$TARGET_APP"; then
+  rm -rf "$BACKUP_APP"
+  xattr -cr "$TARGET_APP" 2>/dev/null || true
+else
+  rm -rf "$TARGET_APP"
+  if [ -d "$BACKUP_APP" ]; then
+    mv "$BACKUP_APP" "$TARGET_APP" || true
+  fi
+fi
+
+hdiutil detach "$MOUNT_DIR" -force >/dev/null 2>&1 || true
+rmdir "$MOUNT_DIR" >/dev/null 2>&1 || true
+rm -f "$DMG_PATH" >/dev/null 2>&1 || true
+open "$TARGET_APP" >/dev/null 2>&1 || true
+rm -f "$0"
+"#,
+        pid = pid,
+        source_app = shell_quote(&source_app.to_string_lossy()),
+        target_app = shell_quote(&target_app.to_string_lossy()),
+        backup_app = shell_quote(&backup_app.to_string_lossy()),
+        mount_dir = shell_quote(&mount_dir.to_string_lossy()),
+        dmg_path = shell_quote(&dmg_path.to_string_lossy()),
+    );
+
+    std::fs::write(&script_path, script)
+        .map_err(|e| format!("Failed to write update helper script: {e}"))?;
+
+    Command::new("/bin/sh")
+        .arg(&script_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("Failed to launch update helper: {e}"))?;
+
+    Ok(InstallResult {
+        launched: true,
+        file_path: target_app.to_string_lossy().to_string(),
+        action: "macos_auto_installing".to_string(),
+        message: "Installing update and relaunching Sellora...".to_string(),
+    })
 }
 
 #[tauri::command]

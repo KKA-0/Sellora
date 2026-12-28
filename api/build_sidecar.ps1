@@ -17,14 +17,18 @@ if ([string]::IsNullOrWhiteSpace($TargetTriple)) {
     }
 }
 
-$BinName = "sellora-api-$TargetTriple"
+$BinName = "sellora-api"
 
 if (-not (Get-Command uv -ErrorAction SilentlyContinue)) {
     throw "Error: 'uv' is not installed."
 }
 
-Write-Host "Building Python sidecar ($BinName.exe)..."
+Write-Host "Building Python sidecar ($BinName.exe for $TargetTriple)..."
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+$BinOutDir = Join-Path $OutDir $BinName
+if (Test-Path $BinOutDir) {
+    Remove-Item -Recurse -Force $BinOutDir
+}
 
 Push-Location $ScriptDir
 try {
@@ -32,13 +36,20 @@ try {
     uv run --group build pyinstaller `
         --noconfirm `
         --clean `
-        --onefile `
+        --onedir `
         --noconsole `
         --name $BinName `
         --paths $ScriptDir `
         --distpath $OutDir `
         --workpath (Join-Path $ScriptDir "build\pyinstaller") `
         --specpath (Join-Path $ScriptDir "build") `
+        --exclude-module watchfiles `
+        --exclude-module pytest `
+        --exclude-module ruff `
+        --exclude-module tkinter `
+        --exclude-module _tkinter `
+        --exclude-module matplotlib `
+        --exclude-module IPython `
         --hidden-import uvicorn.logging `
         --hidden-import uvicorn.loops.auto `
         --hidden-import uvicorn.protocols.http.auto `
@@ -49,4 +60,4 @@ finally {
     Pop-Location
 }
 
-Write-Host "Sidecar built at: $(Join-Path $OutDir "$BinName.exe")"
+Write-Host "Sidecar built at: $(Join-Path $BinOutDir "$BinName.exe")"
