@@ -36,6 +36,9 @@ import { GstView } from "./GstView";
 import { SettingsView } from "./SettingsView";
 import { SettlementsView } from "./SettlementsView";
 import { PackagingView } from "./PackagingView";
+import { OverviewOrdersAnalytics } from "./OverviewOrdersAnalytics";
+import { loadOrdersFromStorage } from "../utils/ordersStorage";
+import { loadInventoryFromStorage } from "../utils/inventoryStorage";
 import { useAppUpdater } from "../utils/updater";
 
 interface DashboardProps {
@@ -138,6 +141,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
         window.clearInterval(pollTimerRef.current);
       }
     };
+  }, []);
+
+  const gstr1DueInfo = useMemo(() => {
+    const today = new Date();
+    const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+    const dueMonth = todayStart.getDate() > 11 ? todayStart.getMonth() + 1 : todayStart.getMonth();
+    const dueDate = new Date(todayStart.getFullYear(), dueMonth, 11);
+    const daysRemaining = Math.round(
+      (dueDate.getTime() - todayStart.getTime()) / (1000 * 60 * 60 * 24)
+    );
+    const label = dueDate.toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+    const daysLabel =
+      daysRemaining === 0
+        ? "Due today"
+        : `${daysRemaining} ${daysRemaining === 1 ? "day" : "days"} left`;
+    return { label, daysRemaining, daysLabel };
   }, []);
 
   const profileKey = (s: WorkspaceSession) =>
@@ -461,6 +483,16 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
       growth
     };
   }, [selectedChannel, datePreset]);
+
+  const overviewOrders = useMemo(() => {
+    if (activeNav !== "overview") return [];
+    return loadOrdersFromStorage(currentSession.businessName);
+  }, [currentSession.businessName, activeNav]);
+
+  const overviewInventory = useMemo(() => {
+    if (activeNav !== "overview") return [];
+    return loadInventoryFromStorage(currentSession.businessName);
+  }, [currentSession.businessName, activeNav]);
 
   const isOffline = currentSession.mode === "offline";
 
@@ -833,15 +865,24 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                     <Calendar className="w-3 h-3 text-zinc-400" />
                     GSTR-1 Due
                   </span>
-                  <span className="font-mono text-zinc-500">Nov 11</span>
+                  <span className="font-mono text-zinc-500">{gstr1DueInfo.label}</span>
                 </div>
-                <div className="text-[10px] text-zinc-400 truncate">
-                  State: {currentSession.state || "Delhi"}
+                <div className="flex items-center justify-between text-[10px]">
+                  <span className="text-zinc-400 truncate">
+                    State: {currentSession.state || "Delhi"}
+                  </span>
+                  <span
+                    className={`font-medium shrink-0 ml-1 ${
+                      gstr1DueInfo.daysRemaining <= 3 ? "text-amber-600" : "text-emerald-600"
+                    }`}
+                  >
+                    {gstr1DueInfo.daysLabel}
+                  </span>
                 </div>
               </div>
             ) : (
               <div
-                title="GSTR-1 Due 11th"
+                title={`GSTR-1 Due ${gstr1DueInfo.label} (${gstr1DueInfo.daysLabel})`}
                 className="w-full flex justify-center py-1 text-zinc-400"
               >
                 <Calendar className="w-4 h-4" />
@@ -1101,7 +1142,19 @@ export const Dashboard: React.FC<DashboardProps> = ({ session, onExitSession }) 
                   </div>
                 </div>
 
-                {/* 3. DESKTOP ACTION TILES */}
+                {/* 3. ORDERS, RETURNS & CATEGORY ANALYTICS */}
+                <OverviewOrdersAnalytics
+                  orders={overviewOrders}
+                  inventory={overviewInventory}
+                  selectedChannel={selectedChannel}
+                  startDate={startDate}
+                  endDate={endDate}
+                  hideValuations={hideValuations}
+                  onOpenOrders={() => setActiveNav("orders")}
+                  onOpenReturns={() => setActiveNav("returns")}
+                />
+
+                {/* 4. DESKTOP ACTION TILES */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
                   {/* Action 1 */}
                   <div className="bg-white border border-zinc-200/90 p-3.5 rounded-lg shadow-2xs flex flex-col justify-between space-y-2.5">

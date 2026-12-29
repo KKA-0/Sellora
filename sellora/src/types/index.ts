@@ -27,6 +27,8 @@ export interface InventoryItem {
 export type OrderStatus =
   | "delivered"
   | "shipped"
+  | "ready_to_handover"
+  | "packing"
   | "customer_return"
   | "rto"
   | "cancelled"
@@ -35,6 +37,7 @@ export type OrderStatus =
 export type ReturnStatus =
   | "in_transit"
   | "received"
+  | "awaiting_check"
   | "restocked"
   | "damaged"
   | "claim_filed"

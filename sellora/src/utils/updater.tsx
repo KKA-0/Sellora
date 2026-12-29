@@ -90,7 +90,7 @@ export const UpdaterProvider: React.FC<{ children: React.ReactNode }> = ({
   const isDesktopApp = isTauri();
 
   const [status, setStatus] = useState<UpdateStatus>("idle");
-  const [currentVersion, setCurrentVersion] = useState<string>("0.1.4");
+  const [currentVersion, setCurrentVersion] = useState<string>("0.1.5");
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [progress, setProgress] = useState<UpdateDownloadProgress | null>(null);
   const [installResult, setInstallResult] = useState<InstallResult | null>(null);

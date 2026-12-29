@@ -11,16 +11,40 @@ import {
   ShieldAlert,
   X,
   PackageCheck,
-  ChevronDown
+  ChevronDown,
+  Package,
+  Video,
+  ArrowRight,
+  Clock,
+  Film,
+  ShieldCheck,
+  Inbox,
 } from "lucide-react";
 import Papa from "papaparse";
-import { OrderItem, OrderStatus, ReturnStatus, WorkspaceSession } from "../types";
 import {
+  OrderItem,
+  OrderStatus,
+  PackagingVideo,
+  ReturnStatus,
+  WorkspaceSession,
+} from "../types";
+import {
+  API_BASE,
   deleteVideosForOrderApi,
   loadOrdersFromStorage,
   saveOrdersToStorage,
   shouldAutoDeleteVideos,
 } from "../utils/ordersStorage";
+import { PackagingView } from "./PackagingView";
+
+type OrderStepTab = "to_pack" | "packaging" | "ready_to_handover" | "all";
+type ReturnStepTab =
+  | "requested"
+  | "received"
+  | "unpacking_video"
+  | "verify"
+  | "claim"
+  | "all";
 
 interface OrdersViewProps {
   session: WorkspaceSession;
@@ -35,6 +59,14 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
   );
 
   const [activeTab, setActiveTab] = useState<"orders" | "returns">(initialTab);
+  const [orderStepTab, setOrderStepTab] = useState<OrderStepTab>("to_pack");
+  const [returnStepTab, setReturnStepTab] = useState<ReturnStepTab>("requested");
+  const [selectedPackagingOrderId, setSelectedPackagingOrderId] = useState<string | null>(null);
+  const [selectedReturnOrderId, setSelectedReturnOrderId] = useState<string | null>(null);
+  const [handoverNotice, setHandoverNotice] = useState<string | null>(null);
+  const [returnNotice, setReturnNotice] = useState<string | null>(null);
+  const [videoCountsByOrderId, setVideoCountsByOrderId] = useState<Record<string, number>>({});
+  const [returnVideoCountsByOrderId, setReturnVideoCountsByOrderId] = useState<Record<string, number>>({});
   const [searchQuery, setSearchQuery] = useState("");
   const enabledChannels = ["Amazon", "Flipkart", "Meesho"].filter((ch) =>
     (session.channels ?? ["Amazon", "Flipkart", "Meesho"]).includes(ch)
@@ -59,6 +91,40 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
     saveOrdersToStorage(orders, businessName);
   }, [orders, businessName]);
 
+  // Keep activeTab synced when navigating between sidebar Orders and Returns & RTO
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
+
+  // Fetch video proof counts for order step badges
+  const refreshVideoCounts = async () => {
+    try {
+      const params = new URLSearchParams({ business_name: businessName });
+      const res = await fetch(`${API_BASE}/api/packaging/videos?${params.toString()}`);
+      if (!res.ok) return;
+      const data = await res.json();
+      const list: PackagingVideo[] = Array.isArray(data.videos) ? data.videos : [];
+      const packCounts: Record<string, number> = {};
+      const retCounts: Record<string, number> = {};
+      for (const v of list) {
+        if (v.video_type === "pack") {
+          packCounts[v.order_id] = (packCounts[v.order_id] || 0) + 1;
+        } else if (v.video_type === "return") {
+          retCounts[v.order_id] = (retCounts[v.order_id] || 0) + 1;
+        }
+      }
+      setVideoCountsByOrderId(packCounts);
+      setReturnVideoCountsByOrderId(retCounts);
+    } catch {
+      // ignore if backend is offline
+    }
+  };
+
+  useEffect(() => {
+    void refreshVideoCounts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [businessName, orderStepTab, returnStepTab, activeTab]);
+
   // Calculations & KPIs (scoped to enabled channels)
   const enabledChannelOrders = orders.filter(
     (o) =>
@@ -74,8 +140,6 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
     (o) => o.status === "customer_return" || o.status === "rto"
   );
   const totalReturnsCount = returnsAndRTOList.length;
-  const returnRatePct =
-    totalOrders > 0 ? Math.round((totalReturnsCount / totalOrders) * 100) : 0;
 
   const totalReverseShippingLeakage = returnsAndRTOList.reduce(
     (acc, curr) => acc + (curr.returnDetails?.reverseShippingFee || 0),
@@ -89,6 +153,79 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
   const pendingClaimsAmount = returnsAndRTOList
     .filter((o) => o.returnDetails?.claimStatus === "pending")
     .reduce((acc, curr) => acc + (curr.returnDetails?.claimAmount || curr.orderValue), 0);
+
+  // Step-by-step Orders fulfillment counts
+  const toPackOrders = enabledChannelOrders.filter((o) => o.status === "pending");
+  const packagingOrders = enabledChannelOrders.filter(
+    (o) => o.status === "pending" || o.status === "packing"
+  );
+  const readyToHandoverOrders = enabledChannelOrders.filter(
+    (o) => o.status === "ready_to_handover"
+  );
+
+  const handleStartPackagingOrder = (orderId: string) => {
+    setOrders((prev) =>
+      prev.map((o) =>
+        o.orderId === orderId && o.status === "pending"
+          ? { ...o, status: "packing" }
+          : o
+      )
+    );
+    setSelectedPackagingOrderId(orderId);
+    setOrderStepTab("packaging");
+  };
+
+  const handleOrderMarkedReadyToHandover = (orderId: string) => {
+    setHandoverNotice(`Order ${orderId} marked as Ready to Handover.`);
+    void refreshVideoCounts();
+  };
+
+  // Step-by-step Returns & RTO fulfillment buckets
+  const returnRequestedOrders = returnsAndRTOList.filter((o) => {
+    const rs = o.returnDetails?.returnStatus;
+    return !rs || rs === "in_transit";
+  });
+  const returnReceivedOrders = returnsAndRTOList.filter(
+    (o) => o.returnDetails?.returnStatus === "received"
+  );
+  const returnUnpackingOrders = returnsAndRTOList.filter((o) => {
+    const rs = o.returnDetails?.returnStatus;
+    return rs === "received" || rs === "awaiting_check";
+  });
+  const returnVerifyOrders = returnsAndRTOList.filter(
+    (o) => o.returnDetails?.returnStatus === "awaiting_check"
+  );
+  const returnClaimOrders = returnsAndRTOList.filter((o) => {
+    const rs = o.returnDetails?.returnStatus;
+    return (
+      rs === "damaged" ||
+      rs === "disputed" ||
+      rs === "claim_filed" ||
+      rs === "claim_approved"
+    );
+  });
+
+  const handleOpenReturnUnpacking = (orderId: string) => {
+    setSelectedReturnOrderId(orderId);
+    setReturnStepTab("unpacking_video");
+  };
+
+  const handleProceedReturnVerify = (orderId: string) => {
+    setReturnNotice(`Return ${orderId} moved to "Is Return Correct?" for verification.`);
+    setReturnStepTab("verify");
+    void refreshVideoCounts();
+  };
+
+  const handleMarkReturnCorrect = (orderId: string) => {
+    updateReturnStatus(orderId, "correct_return");
+    setReturnNotice(`Return ${orderId} verified as correct. Linked unpacking video auto-cleaned.`);
+  };
+
+  const handleFlagReturnClaim = (order: OrderItem) => {
+    updateReturnStatus(order.orderId, "damaged");
+    setReturnStepTab("claim");
+    handleOpenClaimModal(order);
+  };
 
   const updateOrderStatus = (orderId: string, newStatus: OrderStatus) => {
     setOrders((prev) =>
@@ -278,15 +415,46 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
       const isReturn = o.status === "customer_return" || o.status === "rto";
       if (!isReturn) return false;
 
+      const rs = o.returnDetails?.returnStatus;
+      if (returnStepTab === "requested") {
+        return matchesSearch && matchesChannel && (!rs || rs === "in_transit");
+      }
+      if (returnStepTab === "received") {
+        return matchesSearch && matchesChannel && rs === "received";
+      }
+      if (returnStepTab === "verify") {
+        return matchesSearch && matchesChannel && rs === "awaiting_check";
+      }
+      if (returnStepTab === "claim") {
+        return (
+          matchesSearch &&
+          matchesChannel &&
+          (rs === "damaged" ||
+            rs === "disputed" ||
+            rs === "claim_filed" ||
+            rs === "claim_approved")
+        );
+      }
+
       const matchesReturnStatus =
-        returnStatusFilter === "All" ||
-        o.returnDetails?.returnStatus === returnStatusFilter;
+        returnStatusFilter === "All" || rs === returnStatusFilter;
 
       return matchesSearch && matchesChannel && matchesReturnStatus;
     }
 
+    if (orderStepTab === "to_pack") {
+      return matchesSearch && matchesChannel && o.status === "pending";
+    }
+    if (orderStepTab === "ready_to_handover") {
+      return matchesSearch && matchesChannel && o.status === "ready_to_handover";
+    }
+
     const matchesOrderStatus =
       orderStatusFilter === "All" ||
+      (orderStatusFilter === "pending" && o.status === "pending") ||
+      (orderStatusFilter === "packing" && o.status === "packing") ||
+      (orderStatusFilter === "ready_to_handover" &&
+        o.status === "ready_to_handover") ||
       (orderStatusFilter === "delivered" && o.status === "delivered") ||
       (orderStatusFilter === "shipped" && o.status === "shipped") ||
       (orderStatusFilter === "returns" &&
@@ -308,97 +476,402 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
 
       {/* ================= COMPACT DESKTOP STAT RIBBON ================= */}
       {activeTab === "orders" ? (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-zinc-50 border border-zinc-200/90 rounded-lg p-2.5 font-mono text-xs">
-          <div className="border-r border-zinc-200/80 pr-2">
-            <div className="text-[10px] text-zinc-400 uppercase">Total Orders</div>
-            <div className="font-semibold text-zinc-900 mt-0.5">
-              {totalOrders} Orders <span className="text-[10px] text-zinc-400 font-normal">All channels</span>
+        <div className="space-y-2.5">
+          {/* 3-Step Fulfillment Process Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-50 border border-zinc-200/90 rounded-lg p-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setOrderStepTab("to_pack")}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  orderStepTab === "to_pack"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    orderStepTab === "to_pack"
+                      ? "bg-zinc-900 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  1
+                </span>
+                <Package className="w-3.5 h-3.5" />
+                <span>To Pack</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    orderStepTab === "to_pack"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {toPackOrders.length}
+                </span>
+              </button>
+
+              <ArrowRight className="w-3 h-3 text-zinc-300 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setOrderStepTab("packaging")}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  orderStepTab === "packaging"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    orderStepTab === "packaging"
+                      ? "bg-blue-600 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  2
+                </span>
+                <Video className="w-3.5 h-3.5" />
+                <span>Packaging</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    orderStepTab === "packaging"
+                      ? "bg-blue-100 text-blue-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {packagingOrders.length}
+                </span>
+              </button>
+
+              <ArrowRight className="w-3 h-3 text-zinc-300 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setOrderStepTab("ready_to_handover")}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  orderStepTab === "ready_to_handover"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    orderStepTab === "ready_to_handover"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  3
+                </span>
+                <PackageCheck className="w-3.5 h-3.5" />
+                <span>Ready to Handover</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    orderStepTab === "ready_to_handover"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {readyToHandoverOrders.length}
+                </span>
+              </button>
+
+              <div className="h-4 w-px bg-zinc-200 mx-1 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setOrderStepTab("all")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  orderStepTab === "all"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-500 hover:text-zinc-800 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <ShoppingBag className="w-3 h-3" />
+                <span>All Orders</span>
+                <span className="text-[10px] font-mono text-zinc-400">
+                  {totalOrders}
+                </span>
+              </button>
+            </div>
+
+            <div className="hidden lg:flex items-center gap-3 px-2 font-mono text-[11px] text-zinc-500">
+              <span>Gross: <strong className="text-zinc-900">₹ {grossSales.toLocaleString("en-IN")}</strong></span>
+              <span className="text-zinc-300">|</span>
+              <span>Shipped: <strong className="text-zinc-900">{enabledChannelOrders.filter((o) => o.status === "shipped").length}</strong></span>
             </div>
           </div>
 
-          <div className="border-r border-zinc-200/80 pr-2">
-            <div className="text-[10px] text-zinc-400 uppercase">Gross Order Value</div>
-            <div className="font-semibold text-zinc-900 mt-0.5">
-              ₹ {grossSales.toLocaleString("en-IN")}
+          {handoverNotice && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs text-emerald-900">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>{handoverNotice}</span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                {orderStepTab !== "ready_to_handover" && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOrderStepTab("ready_to_handover");
+                      setHandoverNotice(null);
+                    }}
+                    className="text-[11px] font-semibold text-emerald-800 hover:text-emerald-950 underline cursor-pointer"
+                  >
+                    View Ready to Handover
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setHandoverNotice(null)}
+                  className="text-emerald-700 hover:text-emerald-950 p-0.5 rounded cursor-pointer"
+                  aria-label="Dismiss notice"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
-
-          <div className="border-r border-zinc-200/80 pr-2">
-            <div className="text-[10px] text-amber-600 uppercase">Return / RTO Rate</div>
-            <div className="font-semibold text-amber-700 mt-0.5">
-              {returnRatePct}% <span className="text-[10px] text-zinc-400 font-normal">({totalReturnsCount} units)</span>
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[10px] text-zinc-400 uppercase">In-Transit (Dispatched)</div>
-            <div className="font-semibold text-zinc-800 mt-0.5">
-              {enabledChannelOrders.filter((o) => o.status === "shipped").length} shipments
-            </div>
-          </div>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-zinc-50 border border-zinc-200/90 rounded-lg p-2.5 font-mono text-xs">
-          <div className="border-r border-zinc-200/80 pr-2">
-            <div className="text-[10px] text-zinc-400 uppercase">Total Returns Count</div>
-            <div className="font-semibold text-zinc-900 mt-0.5">
-              {totalReturnsCount} Units <span className="text-[10px] text-zinc-400 font-normal">({enabledChannelOrders.filter((o) => o.status === "rto").length} RTO)</span>
+        <div className="space-y-2.5">
+          {/* 5-Step Returns & RTO Process Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-zinc-50 border border-zinc-200/90 rounded-lg p-1.5">
+            <div className="flex flex-wrap items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setReturnStepTab("requested")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  returnStepTab === "requested"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    returnStepTab === "requested"
+                      ? "bg-zinc-900 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  1
+                </span>
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Return Requested</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    returnStepTab === "requested"
+                      ? "bg-blue-100 text-blue-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {returnRequestedOrders.length}
+                </span>
+              </button>
+
+              <ArrowRight className="w-3 h-3 text-zinc-300 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setReturnStepTab("received")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  returnStepTab === "received"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    returnStepTab === "received"
+                      ? "bg-amber-600 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  2
+                </span>
+                <Inbox className="w-3.5 h-3.5" />
+                <span>Return Received</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    returnStepTab === "received"
+                      ? "bg-amber-100 text-amber-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {returnReceivedOrders.length}
+                </span>
+              </button>
+
+              <ArrowRight className="w-3 h-3 text-zinc-300 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setReturnStepTab("unpacking_video")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  returnStepTab === "unpacking_video"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    returnStepTab === "unpacking_video"
+                      ? "bg-blue-600 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  3
+                </span>
+                <Video className="w-3.5 h-3.5" />
+                <span>Unpacking Video</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    returnStepTab === "unpacking_video"
+                      ? "bg-blue-100 text-blue-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {returnUnpackingOrders.length}
+                </span>
+              </button>
+
+              <ArrowRight className="w-3 h-3 text-zinc-300 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setReturnStepTab("verify")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  returnStepTab === "verify"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    returnStepTab === "verify"
+                      ? "bg-emerald-600 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  4
+                </span>
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Is Return Correct?</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    returnStepTab === "verify"
+                      ? "bg-emerald-100 text-emerald-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {returnVerifyOrders.length}
+                </span>
+              </button>
+
+              <ArrowRight className="w-3 h-3 text-zinc-300 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setReturnStepTab("claim")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  returnStepTab === "claim"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-600 hover:text-zinc-900 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span
+                  className={`w-4 h-4 rounded-full text-[10px] font-mono font-bold flex items-center justify-center ${
+                    returnStepTab === "claim"
+                      ? "bg-rose-600 text-white"
+                      : "bg-zinc-200 text-zinc-600"
+                  }`}
+                >
+                  5
+                </span>
+                <ShieldAlert className="w-3.5 h-3.5" />
+                <span>Request Claim</span>
+                <span
+                  className={`text-[10px] font-mono px-1.5 py-0.2 rounded-full ${
+                    returnStepTab === "claim"
+                      ? "bg-rose-100 text-rose-800"
+                      : "bg-zinc-200/80 text-zinc-600"
+                  }`}
+                >
+                  {returnClaimOrders.length}
+                </span>
+              </button>
+
+              <div className="h-4 w-px bg-zinc-200 mx-1 hidden sm:block" />
+
+              <button
+                type="button"
+                onClick={() => setReturnStepTab("all")}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium transition cursor-pointer ${
+                  returnStepTab === "all"
+                    ? "bg-white text-zinc-900 shadow-2xs border border-zinc-200/90 font-semibold"
+                    : "text-zinc-500 hover:text-zinc-800 hover:bg-zinc-200/50 border border-transparent"
+                }`}
+              >
+                <span>All</span>
+                <span className="text-[10px] font-mono text-zinc-400">
+                  {totalReturnsCount}
+                </span>
+              </button>
+            </div>
+
+            <div className="hidden xl:flex items-center gap-3 px-2 font-mono text-[11px] text-zinc-500">
+              <span>Rev. Fee: <strong className="text-rose-600">-₹{totalReverseShippingLeakage.toLocaleString("en-IN")}</strong></span>
+              <span className="text-zinc-300">|</span>
+              <span>Claims: <strong className="text-amber-700">{pendingClaimsCount} (₹{pendingClaimsAmount})</strong></span>
             </div>
           </div>
 
-          <div className="border-r border-zinc-200/80 pr-2">
-            <div className="text-[10px] text-rose-500 uppercase">Reverse Logistics Cost</div>
-            <div className="font-semibold text-rose-600 mt-0.5">
-              - ₹ {totalReverseShippingLeakage.toLocaleString("en-IN")}
+          {returnNotice && (
+            <div className="bg-emerald-50 border border-emerald-200 rounded-lg px-3 py-2 flex items-center justify-between gap-2 text-xs text-emerald-900">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                <span>{returnNotice}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReturnNotice(null)}
+                className="text-emerald-700 hover:text-emerald-950 p-0.5 rounded cursor-pointer"
+                aria-label="Dismiss notice"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
-          </div>
-
-          <div className="border-r border-zinc-200/80 pr-2">
-            <div className="text-[10px] text-amber-600 uppercase">Pending Claims</div>
-            <div className="font-semibold text-amber-700 mt-0.5">
-              {pendingClaimsCount} Claims <span className="text-[10px] text-zinc-400 font-normal">(₹ {pendingClaimsAmount})</span>
-            </div>
-          </div>
-
-          <div>
-            <div className="text-[10px] text-emerald-600 uppercase font-semibold">Restocked Units</div>
-            <div className="font-semibold text-emerald-700 mt-0.5">
-              {returnsAndRTOList.filter((o) => o.returnDetails?.returnStatus === "restocked").length} Restocked
-            </div>
-          </div>
+          )}
         </div>
       )}
 
+      {/* ================= STEP 2: PACKAGING VIDEO STUDIO / STEP 3: RETURN UNPACKING STUDIO ================= */}
+      {activeTab === "orders" && orderStepTab === "packaging" ? (
+        <PackagingView
+          session={session}
+          orders={orders}
+          onOrdersChange={setOrders}
+          embeddedInOrders={true}
+          embeddedVideoType="pack"
+          preselectedOrderId={selectedPackagingOrderId}
+          onMarkReadyToHandover={handleOrderMarkedReadyToHandover}
+        />
+      ) : activeTab === "returns" && returnStepTab === "unpacking_video" ? (
+        <PackagingView
+          session={session}
+          orders={orders}
+          onOrdersChange={setOrders}
+          embeddedVideoType="return"
+          preselectedOrderId={selectedReturnOrderId}
+          onProceedReturnCheck={handleProceedReturnVerify}
+        />
+      ) : (
+      <>
       {/* ================= DENSE TOOLBAR ================= */}
       <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 bg-white border border-zinc-200/90 rounded-lg p-2 shadow-2xs">
-        {/* Left: Tab Switcher & Search */}
-        <div className="flex items-center gap-2 flex-1">
-          {/* Segmented Tab */}
-          <div className="flex bg-zinc-100 p-0.5 rounded border border-zinc-200 text-xs">
-            <button
-              onClick={() => setActiveTab("orders")}
-              className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition ${
-                activeTab === "orders"
-                  ? "bg-white text-zinc-900 shadow-2xs font-semibold"
-                  : "text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              <ShoppingBag className="w-3 h-3" />
-              <span>Orders ({totalOrders})</span>
-            </button>
-
-            <button
-              onClick={() => setActiveTab("returns")}
-              className={`flex items-center gap-1.5 px-2 py-0.5 rounded text-[11px] font-medium transition ${
-                activeTab === "returns"
-                  ? "bg-white text-zinc-900 shadow-2xs font-semibold"
-                  : "text-zinc-500 hover:text-zinc-800"
-              }`}
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Returns & RTO ({totalReturnsCount})</span>
-            </button>
-          </div>
+        {/* Left: Search & Filters */}
+        <div className="flex items-center gap-2 flex-1 flex-wrap">
 
           {/* Search Box */}
           <div className="relative flex-1 max-w-xs">
@@ -430,32 +903,38 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
           </div>
 
           {/* Status selector */}
-          {activeTab === "orders" ? (
+          {activeTab === "orders" && orderStepTab === "all" ? (
             <select
               value={orderStatusFilter}
               onChange={(e) => setOrderStatusFilter(e.target.value)}
               className="bg-zinc-50 border border-zinc-200 rounded px-2 py-1 text-xs text-zinc-700 focus:outline-none"
             >
               <option value="All">All Statuses</option>
-              <option value="delivered">Delivered</option>
+              <option value="pending">To Pack (Pending)</option>
+              <option value="packing">Packaging</option>
+              <option value="ready_to_handover">Ready to Handover</option>
               <option value="shipped">Shipped</option>
+              <option value="delivered">Delivered</option>
               <option value="returns">Returns / RTO</option>
               <option value="cancelled">Cancelled</option>
             </select>
-          ) : (
+          ) : activeTab === "returns" && returnStepTab === "all" ? (
             <select
               value={returnStatusFilter}
               onChange={(e) => setReturnStatusFilter(e.target.value)}
               className="bg-zinc-50 border border-zinc-200 rounded px-2 py-1 text-xs text-zinc-700 focus:outline-none"
             >
               <option value="All">All Return Stages</option>
-              <option value="in_transit">In-Transit</option>
-              <option value="received">Warehouse Received</option>
+              <option value="in_transit">Return Requested (In-Transit)</option>
+              <option value="received">Return Received</option>
+              <option value="awaiting_check">Awaiting Check</option>
+              <option value="correct_return">Correct Return</option>
               <option value="damaged">Damaged Box</option>
               <option value="claim_filed">Claim Filed</option>
               <option value="restocked">Restocked</option>
+              <option value="return_resolved">Resolved</option>
             </select>
-          )}
+          ) : null}
         </div>
 
         {/* Right: Actions */}
@@ -492,12 +971,33 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                 <th className="py-2 px-3 text-right">Order Value</th>
                 <th className="py-2 px-3">Destination</th>
                 {activeTab === "orders" ? (
-                  <th className="py-2 px-3 text-center">Status</th>
+                  orderStepTab === "to_pack" || orderStepTab === "ready_to_handover" ? (
+                    <>
+                      <th className="py-2 px-3 text-center">Video Proof</th>
+                      <th className="py-2 px-3 text-right">Next Step</th>
+                    </>
+                  ) : (
+                    <th className="py-2 px-3 text-center">Status</th>
+                  )
                 ) : (
                   <>
                     <th className="py-2 px-3">Return Reason</th>
                     <th className="py-2 px-3 text-right">Courier Fee</th>
-                    <th className="py-2 px-3 text-center w-36">Return Stage</th>
+                    {returnStepTab === "received" || returnStepTab === "verify" ? (
+                      <>
+                        <th className="py-2 px-3 text-center">Unpacking Video</th>
+                        <th className="py-2 px-3 text-right">Next Step</th>
+                      </>
+                    ) : returnStepTab === "requested" ? (
+                      <th className="py-2 px-3 text-right">Next Step</th>
+                    ) : returnStepTab === "claim" ? (
+                      <>
+                        <th className="py-2 px-3 text-center">Claim Status</th>
+                        <th className="py-2 px-3 text-right">Action</th>
+                      </>
+                    ) : (
+                      <th className="py-2 px-3 text-center w-36">Return Stage</th>
+                    )}
                   </>
                 )}
               </tr>
@@ -506,11 +1006,35 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
               {filteredOrders.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={activeTab === "orders" ? 7 : 9}
+                    colSpan={
+                      activeTab === "orders"
+                        ? orderStepTab === "to_pack" || orderStepTab === "ready_to_handover"
+                          ? 8
+                          : 7
+                        : returnStepTab === "received" ||
+                          returnStepTab === "verify" ||
+                          returnStepTab === "claim"
+                        ? 10
+                        : 9
+                    }
                     className="text-center py-12 text-zinc-400"
                   >
                     <ShoppingBag className="w-6 h-6 mx-auto text-zinc-300 mb-1" />
-                    <div className="text-xs">No orders matching filter criteria</div>
+                    <div className="text-xs">
+                      {activeTab === "orders" && orderStepTab === "to_pack"
+                        ? "No orders waiting to be packed."
+                        : activeTab === "orders" && orderStepTab === "ready_to_handover"
+                        ? "No orders ready to handover yet. Record packing videos in the Packaging step."
+                        : activeTab === "returns" && returnStepTab === "requested"
+                        ? "No return requests in transit."
+                        : activeTab === "returns" && returnStepTab === "received"
+                        ? "No received returns awaiting unpacking video."
+                        : activeTab === "returns" && returnStepTab === "verify"
+                        ? "No returns awaiting verification right now."
+                        : activeTab === "returns" && returnStepTab === "claim"
+                        ? "No damaged or disputed returns needing a claim."
+                        : "No orders matching filter criteria"}
+                    </div>
                   </td>
                 </tr>
               ) : (
@@ -562,72 +1086,146 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                         {order.customerState}
                       </td>
 
-                      {/* Order Status */}
-                      {activeTab === "orders" && (
-                        <td className="py-1.5 px-3 text-center font-mono text-[10px]">
-                          <div className="inline-flex items-center justify-center gap-1">
-                            {order.status === "delivered" && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
-                                <CheckCircle2 className="w-2.5 h-2.5" />
-                                Delivered
-                              </span>
-                            )}
-                            {order.status === "shipped" && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 font-medium">
-                                <Truck className="w-2.5 h-2.5" />
-                                Shipped
-                              </span>
-                            )}
-                            {order.status === "pending" && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
-                                Pending
-                              </span>
-                            )}
-                            {order.status === "customer_return" && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
-                                <RotateCcw className="w-2.5 h-2.5" />
-                                Cust Return
-                              </span>
-                            )}
-                            {order.status === "rto" && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-medium">
-                                <AlertTriangle className="w-2.5 h-2.5" />
-                                Courier RTO
-                              </span>
-                            )}
-                            {order.status === "cancelled" && (
-                              <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-500 font-medium">
-                                Cancelled
-                              </span>
-                            )}
-                            <div className="relative group/ordmenu inline-block text-left">
-                              <button className="p-0.5 rounded text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100">
-                                <ChevronDown className="w-3 h-3" />
-                              </button>
-                              <div className="hidden group-hover/ordmenu:block absolute right-0 mt-0.5 w-36 bg-white border border-zinc-200 rounded shadow-lg py-1 z-30 text-left text-xs font-sans">
+                      {/* Order Step / Status */}
+                      {activeTab === "orders" &&
+                        (orderStepTab === "to_pack" || orderStepTab === "ready_to_handover" ? (
+                          <>
+                            <td className="py-1.5 px-3 text-center font-mono text-[10px] whitespace-nowrap">
+                              {(videoCountsByOrderId[order.orderId] || 0) > 0 ? (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                                  <Film className="w-2.5 h-2.5" />
+                                  {videoCountsByOrderId[order.orderId]} video
+                                  {videoCountsByOrderId[order.orderId] > 1 ? "s" : ""}
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-400 border border-dashed border-zinc-200">
+                                  Needs video
+                                </span>
+                              )}
+                            </td>
+
+                            <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                              {orderStepTab === "to_pack" ? (
                                 <button
-                                  onClick={() => updateOrderStatus(order.orderId, "pending")}
-                                  className="w-full px-2.5 py-1 hover:bg-zinc-50 text-zinc-700 text-left text-[11px]"
+                                  type="button"
+                                  onClick={() => handleStartPackagingOrder(order.orderId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-zinc-900 hover:bg-zinc-800 text-white transition cursor-pointer"
                                 >
-                                  Mark Pending
+                                  <Video className="w-3 h-3" />
+                                  <span>Start Packaging</span>
+                                  <ArrowRight className="w-3 h-3" />
                                 </button>
-                                <button
-                                  onClick={() => updateOrderStatus(order.orderId, "shipped")}
-                                  className="w-full px-2.5 py-1 hover:bg-zinc-50 text-blue-700 text-left text-[11px]"
-                                >
-                                  Mark Shipped
+                              ) : (
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleStartPackagingOrder(order.orderId)}
+                                    className="px-2 py-1 rounded-md text-[11px] font-medium text-zinc-600 hover:text-zinc-900 bg-zinc-100 hover:bg-zinc-200 border border-zinc-200 transition cursor-pointer"
+                                  >
+                                    Re-pack
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => updateOrderStatus(order.orderId, "shipped")}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                                  >
+                                    <Truck className="w-3 h-3" />
+                                    <span>Mark Shipped</span>
+                                  </button>
+                                </div>
+                              )}
+                            </td>
+                          </>
+                        ) : (
+                          <td className="py-1.5 px-3 text-center font-mono text-[10px]">
+                            <div className="inline-flex items-center justify-center gap-1">
+                              {order.status === "delivered" && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-emerald-50 text-emerald-700 border border-emerald-200 font-medium">
+                                  <CheckCircle2 className="w-2.5 h-2.5" />
+                                  Delivered
+                                </span>
+                              )}
+                              {order.status === "shipped" && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-blue-50 text-blue-700 border border-blue-200 font-medium">
+                                  <Truck className="w-2.5 h-2.5" />
+                                  Shipped
+                                </span>
+                              )}
+                              {order.status === "ready_to_handover" && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-violet-50 text-violet-700 border border-violet-200 font-medium">
+                                  <PackageCheck className="w-2.5 h-2.5" />
+                                  Ready
+                                </span>
+                              )}
+                              {order.status === "packing" && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 border border-sky-200 font-medium">
+                                  <Video className="w-2.5 h-2.5" />
+                                  Packaging
+                                </span>
+                              )}
+                              {order.status === "pending" && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+                                  <Clock className="w-2.5 h-2.5" />
+                                  To Pack
+                                </span>
+                              )}
+                              {order.status === "customer_return" && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
+                                  <RotateCcw className="w-2.5 h-2.5" />
+                                  Cust Return
+                                </span>
+                              )}
+                              {order.status === "rto" && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.2 rounded bg-rose-50 text-rose-700 border border-rose-200 font-medium">
+                                  <AlertTriangle className="w-2.5 h-2.5" />
+                                  Courier RTO
+                                </span>
+                              )}
+                              {order.status === "cancelled" && (
+                                <span className="inline-flex items-center px-1.5 py-0.2 rounded bg-zinc-100 text-zinc-500 font-medium">
+                                  Cancelled
+                                </span>
+                              )}
+                              <div className="relative group/ordmenu inline-block text-left">
+                                <button className="p-0.5 rounded text-zinc-400 hover:text-zinc-800 hover:bg-zinc-100">
+                                  <ChevronDown className="w-3 h-3" />
                                 </button>
-                                <button
-                                  onClick={() => updateOrderStatus(order.orderId, "delivered")}
-                                  className="w-full px-2.5 py-1 hover:bg-zinc-50 text-emerald-700 text-left text-[11px]"
-                                >
-                                  Mark Delivered
-                                </button>
+                                <div className="hidden group-hover/ordmenu:block absolute right-0 mt-0.5 w-40 bg-white border border-zinc-200 rounded shadow-lg py-1 z-30 text-left text-xs font-sans">
+                                  <button
+                                    onClick={() => updateOrderStatus(order.orderId, "pending")}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-zinc-700 text-left text-[11px]"
+                                  >
+                                    Mark To Pack
+                                  </button>
+                                  <button
+                                    onClick={() => handleStartPackagingOrder(order.orderId)}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-sky-700 text-left text-[11px]"
+                                  >
+                                    Open in Packaging
+                                  </button>
+                                  <button
+                                    onClick={() => updateOrderStatus(order.orderId, "ready_to_handover")}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-violet-700 text-left text-[11px]"
+                                  >
+                                    Mark Ready to Handover
+                                  </button>
+                                  <button
+                                    onClick={() => updateOrderStatus(order.orderId, "shipped")}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-blue-700 text-left text-[11px]"
+                                  >
+                                    Mark Shipped
+                                  </button>
+                                  <button
+                                    onClick={() => updateOrderStatus(order.orderId, "delivered")}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-emerald-700 text-left text-[11px]"
+                                  >
+                                    Mark Delivered
+                                  </button>
+                                </div>
                               </div>
                             </div>
-                          </div>
-                        </td>
-                      )}
+                          </td>
+                        ))}
 
                       {/* Returns Columns */}
                       {activeTab === "returns" && (
@@ -653,6 +1251,135 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                             - ₹ {order.returnDetails?.reverseShippingFee || 0}
                           </td>
 
+                          {returnStepTab === "requested" ? (
+                            <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  updateReturnStatus(order.orderId, "received");
+                                  setReturnNotice(
+                                    `Return ${order.orderId} marked as Received. Next: record unpacking video.`
+                                  );
+                                }}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-zinc-900 hover:bg-zinc-800 text-white transition cursor-pointer"
+                              >
+                                <Inbox className="w-3 h-3" />
+                                <span>Mark Received</span>
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            </td>
+                          ) : returnStepTab === "received" ? (
+                            <>
+                              <td className="py-1.5 px-3 text-center font-mono text-[10px] whitespace-nowrap">
+                                {(returnVideoCountsByOrderId[order.orderId] || 0) > 0 ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                                    <Film className="w-2.5 h-2.5" />
+                                    {returnVideoCountsByOrderId[order.orderId]} video
+                                    {returnVideoCountsByOrderId[order.orderId] > 1 ? "s" : ""}
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-zinc-50 text-zinc-400 border border-dashed border-zinc-200">
+                                    Needs video
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenReturnUnpacking(order.orderId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-blue-600 hover:bg-blue-700 text-white transition cursor-pointer"
+                                >
+                                  <Video className="w-3 h-3" />
+                                  <span>Unpacking Video</span>
+                                  <ArrowRight className="w-3 h-3" />
+                                </button>
+                              </td>
+                            </>
+                          ) : returnStepTab === "verify" ? (
+                            <>
+                              <td className="py-1.5 px-3 text-center font-mono text-[10px] whitespace-nowrap">
+                                {(returnVideoCountsByOrderId[order.orderId] || 0) > 0 ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                                    <Film className="w-2.5 h-2.5" />
+                                    {returnVideoCountsByOrderId[order.orderId]} video
+                                    {returnVideoCountsByOrderId[order.orderId] > 1 ? "s" : ""}
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenReturnUnpacking(order.orderId)}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 hover:bg-amber-100 cursor-pointer"
+                                  >
+                                    Add video
+                                  </button>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleMarkReturnCorrect(order.orderId)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-emerald-600 hover:bg-emerald-700 text-white transition cursor-pointer"
+                                  >
+                                    <CheckCircle2 className="w-3 h-3" />
+                                    <span>Yes, Correct</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleFlagReturnClaim(order)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white transition cursor-pointer"
+                                  >
+                                    <ShieldAlert className="w-3 h-3" />
+                                    <span>No, Claim</span>
+                                  </button>
+                                </div>
+                              </td>
+                            </>
+                          ) : returnStepTab === "claim" ? (
+                            <>
+                              <td className="py-1.5 px-3 text-center font-mono text-[10px] whitespace-nowrap">
+                                {order.returnDetails?.returnStatus === "claim_filed" ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 border border-purple-200 font-semibold">
+                                    Claim Filed • ₹{order.returnDetails.claimAmount || order.orderValue}
+                                  </span>
+                                ) : order.returnDetails?.returnStatus === "claim_approved" ? (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-semibold">
+                                    Approved
+                                  </span>
+                                ) : (
+                                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-semibold">
+                                    Needs Claim
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-1.5 px-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenClaimModal(order)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold bg-rose-600 hover:bg-rose-700 text-white transition cursor-pointer"
+                                  >
+                                    <ShieldAlert className="w-3 h-3" />
+                                    <span>
+                                      {order.returnDetails?.returnStatus === "claim_filed"
+                                        ? "Update Claim"
+                                        : "Request Claim"}
+                                    </span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      updateReturnStatus(order.orderId, "return_resolved");
+                                      setReturnNotice(`Return ${order.orderId} marked as Resolved.`);
+                                    }}
+                                    className="px-2 py-1 rounded-md text-[11px] font-medium text-emerald-700 hover:bg-emerald-100 bg-emerald-50 border border-emerald-200 transition cursor-pointer"
+                                  >
+                                    Resolve
+                                  </button>
+                                </div>
+                              </td>
+                            </>
+                          ) : (
                           <td className="py-1.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1 font-mono text-[10px]">
                               {order.returnDetails?.returnStatus === "in_transit" && (
@@ -663,6 +1390,11 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                               {order.returnDetails?.returnStatus === "received" && (
                                 <span className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-700 border border-amber-200 font-medium">
                                   Received
+                                </span>
+                              )}
+                              {order.returnDetails?.returnStatus === "awaiting_check" && (
+                                <span className="px-1.5 py-0.2 rounded bg-sky-50 text-sky-700 border border-sky-200 font-medium">
+                                  Verify Return
                                 </span>
                               )}
                               {order.returnDetails?.returnStatus === "restocked" && (
@@ -703,7 +1435,21 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                                     Mark Received
                                   </button>
                                   <button
-                                    onClick={() => updateReturnStatus(order.orderId, "correct_return")}
+                                    onClick={() => handleOpenReturnUnpacking(order.orderId)}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-blue-700 text-left text-[11px] flex items-center gap-1"
+                                  >
+                                    <Video className="w-3 h-3" />
+                                    <span>Record Unpacking Video</span>
+                                  </button>
+                                  <button
+                                    onClick={() => updateReturnStatus(order.orderId, "awaiting_check")}
+                                    className="w-full px-2.5 py-1 hover:bg-zinc-50 text-sky-700 text-left text-[11px] flex items-center gap-1"
+                                  >
+                                    <ShieldCheck className="w-3 h-3" />
+                                    <span>Move to Verify</span>
+                                  </button>
+                                  <button
+                                    onClick={() => handleMarkReturnCorrect(order.orderId)}
                                     className="w-full px-2.5 py-1 hover:bg-zinc-50 text-emerald-700 text-left text-[11px] flex items-center gap-1"
                                   >
                                     <CheckCircle2 className="w-3 h-3" />
@@ -724,16 +1470,17 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
                                     <span>Verify & Restock</span>
                                   </button>
                                   <button
-                                    onClick={() => handleOpenClaimModal(order)}
+                                    onClick={() => handleFlagReturnClaim(order)}
                                     className="w-full px-2.5 py-1 hover:bg-zinc-50 text-rose-700 text-left text-[11px] flex items-center gap-1"
                                   >
                                     <ShieldAlert className="w-3 h-3" />
-                                    <span>File Claim</span>
+                                    <span>Request Claim</span>
                                   </button>
                                 </div>
                               </div>
                             </div>
                           </td>
+                          )}
                         </>
                       )}
                     </tr>
@@ -746,6 +1493,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ session, initialTab = "o
       </div>
 
       {/* ================= MODAL: File Marketplace Claim ================= */}
+      </>
+      )}
       {selectedOrderForClaim && (
         <div className="fixed inset-0 z-50 bg-black/40 backdrop-blur-2xs flex items-center justify-center p-4">
           <div className="bg-white border border-zinc-200/90 rounded-xl max-w-sm w-full p-4 shadow-2xl space-y-3">
